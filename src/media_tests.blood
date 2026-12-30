@@ -80,3 +80,35 @@ test "all combinations of native capabilities agree with dispatch" (seed: u64, m
         assert (decode(s, i.to_i32(), 1.0)? is .Some(_)) == (mask & (1u32 << i.to_u32()) != 0)
     }
 }
+
+@budget(max_heap_allocs: 0)
+priv fn transport_mask(s: State) -> u32 {
+    snapshot(s, false).enabled
+}
+
+test "transport publication does not allocate or copy metadata" {
+    let s = State { track: .Some(Track { id: 5, title: "Long enough to require storage outside the inline buffer" }) }
+    assert transport_mask(s) != 0
+}
+
+test "invalid native events never become transport commands" {
+    assert decode(State {}, 9, std.f64.from_bits(0x7ff0000000000000))? is .None
+    assert (try decode(State {}, 9999, 0.0)) is .Err(.Native { operation: .Receive, code: 9999 })
+}
+
+pub fn bench_capabilities(mut b: std.perf.Bencher) -> u64 {
+    let s = State { actions: Actions { next: true, pause: false } }
+    let sum = 0u64
+    while b.step() {
+        s.playback = if s.playback == .Playing { .Paused } else { .Playing }
+        sum += transport_mask(s).to_u64()
+    }
+    sum
+}
+
+pub fn bench_position(mut b: std.perf.Bencher) -> u64 {
+    let s = State { playback: .Playing, position_us: 0, track: .Some(Track { id: 42, title: "Signal" }) }
+    let elapsed = 0u64
+    while b.step() { elapsed = position(s, elapsed + 1000).to_u64() * 1000 }
+    elapsed
+}

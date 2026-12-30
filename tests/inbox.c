@@ -1,7 +1,47 @@
 #include "../native/bridge.h"
 #include <assert.h>
 
+// Compare the ring to a simple linear FIFO through wrap, overflow and track switches.
+static void sequences(void) {
+    Inbox q = {0};
+    Snapshot s = {.enabled = (1u << Next) | (1u << Position)};
+    update(&q, &s);
+    Event expected[CAPACITY];
+    unsigned count = 0;
+    bool overflow = false;
+    uint32_t seed = 217;
+    for (unsigned i = 0; i < 100000; ++i) {
+        seed = 1664525u * seed + 1013904223u;
+        unsigned action = seed >> 28;
+        if (action < 10) {
+            Key key = action < 5 ? Position : Next;
+            assert(push(&q, key, i) == (count < CAPACITY));
+            if (count < CAPACITY) expected[count++] = (Event){key, i};
+            else overflow = true;
+        } else if (action == 10) {
+            ++s.id;
+            update(&q, &s);
+            unsigned kept = 0;
+            for (unsigned j = 0; j < count; ++j)
+                if (expected[j].key == Next) expected[kept++] = expected[j];
+            count = kept;
+        } else {
+            double value;
+            int key = pop(&q, &value);
+            if (overflow) { assert(key == -1); overflow = false; }
+            else if (!count) assert(!key);
+            else {
+                assert(key == (int)expected[0].key && value == expected[0].value);
+                --count;
+                for (unsigned j = 0; j < count; ++j) expected[j] = expected[j+1];
+            }
+        }
+        assert(q.count == count);
+    }
+}
+
 int main(void) {
+    sequences();
     Inbox q = {0};
     Snapshot s = {.enabled = 1u << Position};
     update(&q, &s);

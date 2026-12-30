@@ -44,7 +44,15 @@ int main() {
             s.playback = 0;
             assert(!bmc_publish(h, &s, NULL, 0, NULL, 0, NULL, 0, NULL, 0));
             assert(!info.nowPlayingInfo);
+            dispatch_group_t callbacks = dispatch_group_create();
+            dispatch_queue_t workers = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
+            for (int j = 0; j < 4; ++j) {
+                dispatch_group_async(callbacks, workers, ^{
+                    for (int k = 0; k < 500; ++k) deliver(inbox, Play, nil);
+                });
+            }
             bmc_destroy(h);
+            assert(!dispatch_group_wait(callbacks, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)));
             assert(deliver(inbox, Play, nil) == MPRemoteCommandHandlerStatusCommandFailed);
             assert(!info.nowPlayingInfo && !commands.playCommand.enabled && commands.pauseCommand.enabled);
         }
