@@ -11,6 +11,7 @@ cp -R src native package.blood package.lock "$tmp/library"
     git -c user.name=Test -c user.email=test@example.invalid commit -qm snapshot
     git tag v0.1.0
 )
+cp tests/lifecycle.blood.in "$tmp/app/lifecycle.blood"
 cp examples/minimal.blood "$tmp/app/main.blood"
 cd "$tmp/app"
 cat >package.blood <<MANIFEST
@@ -36,7 +37,10 @@ MANIFEST
 blood pkg lock
 blood --frozen check
 blood --frozen build --dev app.main -o client
-if [[ $(uname) == Linux ]]; then dbus-run-session -- ./client; else ./client; fi
+blood --frozen build --dev app.lifecycle.main -o lifecycle
+for program in client lifecycle; do
+    if [[ $(uname) == Linux ]]; then dbus-run-session -- "./$program"; else "./$program"; fi
+done
 cp main.blood leak-source
 sed '/defer media.Controls.close/d' main.blood >leak
 mv leak main.blood

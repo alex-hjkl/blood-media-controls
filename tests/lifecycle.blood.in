@@ -1,0 +1,30 @@
+namespace app.lifecycle
+
+pub fn main() -> u8 fails { media.Error, std.sys.IoError } {
+    provide { media.Host } {
+        for _ in 0..8 {
+            let c = media.open(media.Config { id: "lifetime", identity: "Session" })?
+            defer media.Controls.close(move c)
+            let duplicate = try {
+                let other = media.open(media.Config { id: "lifetime", identity: "Duplicate" })?
+                media.Controls.close(move other)
+                true
+            } catch {
+                media.Error.Unavailable | media.Error.Bus(_) => false,
+                _ => ?,
+            }
+            if duplicate { return 1 }
+            let bad = try {
+                c.publish(media.State { rate: 0.0 })?
+                false
+            } catch {
+                media.Error.InvalidState => true,
+                _ => ?,
+            }
+            if !bad { return 2 }
+            c.publish(media.State { track: .Some(media.Track { id: 2, title: "Recovered" }) })?
+            let _ = c.poll()?
+        }
+        0
+    }
+}
