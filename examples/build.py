@@ -21,6 +21,9 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["blood", "--frozen", *args], cwd=work, check=True)
     blood("check")
     blood("lint")
-    for entry, name in [("app.demo.main", "demo"), ("app.main", "minimal")]:
+    programs = [("app.demo.main", "demo"), ("app.main", "minimal")]
+    if sys.platform == "linux":
+        programs.append(("app.reactor.main", "reactor"))
+    for entry, name in programs:
         binary = name + (".exe" if sys.platform == "win32" else "")
         blood("build", *(sys.argv[1:] or ["--dev"]), entry, "-o", str(out / binary))

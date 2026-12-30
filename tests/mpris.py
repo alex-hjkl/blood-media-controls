@@ -105,3 +105,14 @@ finally:
         if child.poll() is None:
             child.kill()
         child.wait()
+
+with sp.Popen(["build/reactor"]) as reactor:
+    target = wait_for(root + ".reactor")
+    methods = dbus.Interface(target, player)
+    assert target.Get(player, "CanSeek", dbus_interface=dbus.PROPERTIES_IFACE) == False
+    rejected(lambda: methods.Next())
+    methods.Play()
+    # The reactor deliberately ignores Play. Acknowledgement cannot change state.
+    assert target.Get(player, "PlaybackStatus", dbus_interface=dbus.PROPERTIES_IFACE) == "Stopped"
+    methods.Stop()
+    assert reactor.wait(timeout=2) == 0

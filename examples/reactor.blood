@@ -1,0 +1,21 @@
+/// Linux only. Combine MPRIS with other descriptors in the application's poller.
+namespace app.reactor
+
+pub fn main() fails { media.Error, std.sys.IoError } {
+    provide { std.sys.Host, std.os.Libc, media.Native } {
+        let c = media.open(media.Config { id: "reactor", identity: "Reactor" })?
+        defer media.Controls.close(move c)
+        let poller = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut poller)?
+        if !c.register(mut poller, std.sys.Token { raw: 7 })? { return }
+        defer c.deregister(mut poller)?
+        let events: Vec<std.sys.PollEvent> = []
+        loop {
+            let cmd = c.next(0)?
+            if cmd is .Some(.Stop) { break }
+            if cmd is .Some(_) || c.needs_dispatch() { continue }
+            let n = std.sys.Poll.wait(mut poller, mut events, .Some(5000000000))?
+            if n == 0 { break }
+        }
+    }
+}

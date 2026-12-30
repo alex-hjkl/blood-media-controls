@@ -8,6 +8,7 @@ pub linear struct Controls {
     priv at: u64
     priv linux: Option<Mpris>
     priv handle: u64
+    priv buffered: bool = false
 }
 
 priv fn validate_config(cfg: Config) fails { Error } {
@@ -79,7 +80,15 @@ pub fn Controls.publish(mut c: Controls, s: State, seeked: bool = false)
             }
         }
     } else { native_publish(c.handle, s)? }
-    if c.state != s { c.state = s.clone() }
+    // Do not clone artwork or metadata on position and transport updates.
+    if c.state.track != s.track { c.state.track = s.track.clone() }
+    c.state.actions = s.actions
+    c.state.playback = s.playback
+    c.state.position_us = s.position_us
+    c.state.rate = s.rate
+    c.state.repeat = s.repeat
+    c.state.shuffle = s.shuffle
+    c.state.volume = s.volume
     c.at = now
 }
 
@@ -90,7 +99,7 @@ pub fn Controls.next(mut c: Controls, timeout_ms: u32) -> Option<Command>
     if std.os.target() is .Linux {
         if move c.linux.take() is .Some(m) {
             defer restore(mut c.linux, move m)
-            return receive(mut m, c.cfg, c.state, c.at, timeout_ms) catch {
+            return receive(mut m, c.cfg, c.state, c.at, timeout_ms, mut c.buffered) catch {
                 std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
                 e => fail Error.Bus(move e),
             }
@@ -100,8 +109,9 @@ pub fn Controls.next(mut c: Controls, timeout_ms: u32) -> Option<Command>
     native_next(c.handle, c.state, timeout_ms)?
 }
 
-priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32) -> Option<Command>
+priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32, mut buffered: bool) -> Option<Command>
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
+    buffered = false
     let until = bus.timeout_ms(ms.to_u64())
     for _ in 0..64 {
         let msg = if ms == 0 {
@@ -117,6 +127,7 @@ priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32) -> Option
         m.conn.respond(msg, move response, bus.timeout_ms(1000))?
         if command is .Some(_) { return move command }
     }
+    buffered = true
     .None
 }
 
@@ -159,3 +170,22 @@ priv fn restore(mut slot: Option<Mpris>, move m: Mpris) needs { std.sys.Net, std
         bus.Connection.close(move conn)
     }
 }
+
+/// Register the Linux session socket with a caller-owned poller. Returns false on other platforms.
+pub fn Controls.register(c: Controls, mut poller: std.sys.Poller, token: std.sys.Token) -> bool
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    if c.linux is .Some(m) {
+        std.sys.Poll.register_fd(mut poller, m.conn.socket(), token, std.sys.Interest.of(.Readable))?
+        return true
+    }
+    false
+}
+
+pub fn Controls.deregister(c: Controls, mut poller: std.sys.Poller)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    if c.linux is .Some(m) { std.sys.Poll.deregister_fd(mut poller, m.conn.socket())? }
+}
+
+/// A bounded Linux dispatch pass yielded before draining the connection.
+/// Call next(0) again before sleeping on a registered poller.
+pub fn Controls.needs_dispatch(c: Controls) -> bool { c.buffered }
