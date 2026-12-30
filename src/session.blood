@@ -12,10 +12,17 @@ pub linear struct Controls {
 }
 
 priv fn validate_config(cfg: Config) fails { Error } {
-    if cfg.identity == "" || !clean(cfg.identity) || !clean(cfg.desktop_entry) ||
+    if cfg.id.len() > 255 || cfg.identity == "" || !clean(cfg.identity) || !clean(cfg.desktop_entry) ||
         !bus.valid_bus_name("$ROOT.${cfg.id}") { fail Error.InvalidConfig }
     for scheme in cfg.schemes {
-        if scheme == "" || !clean(scheme) { fail Error.InvalidConfig }
+        if scheme == "" || !clean(scheme) || !std.text.is_ascii_lower(scheme.byte(0)) {
+            fail Error.InvalidConfig
+        }
+        for i in 1..scheme.len() {
+            let b = scheme.byte(i)
+            if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) &&
+                b != '+' && b != '-' && b != '.' { fail Error.InvalidConfig }
+        }
     }
     for mime in cfg.mime_types { if !clean(mime) { fail Error.InvalidConfig } }
 }

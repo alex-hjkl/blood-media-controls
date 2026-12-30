@@ -104,7 +104,10 @@ priv fn method(s: State, cfg: Config, key: str, body: [bus.Value]) -> Option<Com
         "OpenUri" => {
             if body[0] is .Text(uri) {
                 for scheme in cfg.schemes {
-                    if uri.starts_with("$scheme:") { return .Some(.OpenUri(uri.clone())) }
+                    let n = scheme.len()
+                    if uri.len() > n && uri.byte(n) == ':' && std.text.eq_ignore_ascii_case(uri[0..n], scheme) {
+                        return .Some(.OpenUri(uri.clone()))
+                    }
                 }
             }
             .None
@@ -137,6 +140,7 @@ priv fn route(mut o: bus.Object, cfg: Config, s: State, m: bus.Message, pos: i64
     }
     let routed = o.route(m)?
     if move routed is .Some(response) { return Answer { response } }
+    if m.member() == "PlayPause" && !s.actions.pause { return Answer { response: m.failure(DENIED) } }
     let cmd = method(s, cfg, m.member(), m.body())
     if cmd is .None && m.member() == "SetPosition" { return Answer { response: m.success() } }
     answer(s, m, move cmd)

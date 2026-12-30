@@ -23,3 +23,17 @@ test "MPRIS writes become requests" {
     assert setting("LoopStatus", .Text("Track")) is .Some(.Loop(.One))
     assert setting("Shuffle", .Double(1.0)) is .None
 }
+
+test "MPRIS scheme matching requires a full scheme and accepts mixed case input" {
+    let cfg = Config { id: "player.instance1", identity: "Demo", schemes: ["https", "x-demo+file"] }
+    validate_config(cfg)?
+    let s = State {}
+    assert method(s, cfg, "OpenUri", [.Text("HTTPS://example.org")]) is .Some(.OpenUri(_))
+    assert method(s, cfg, "OpenUri", [.Text("httpsx://example.org")]) is .None
+    assert method(s, cfg, "OpenUri", [.Text("🎵🎵:")]) is .None
+    cfg.schemes = ["file:"]
+    assert (try validate_config(cfg)) is .Err(.InvalidConfig)
+    cfg.schemes = []
+    cfg.id = "invalid name"
+    assert (try validate_config(cfg)) is .Err(.InvalidConfig)
+}
