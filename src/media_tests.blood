@@ -129,3 +129,9 @@ test "validation identifies the offending field" {
     let state = State { track: .Some(Track { id: 1, title: "", duration_us: -1 }) }
     assert (try state.validate()) is .Err(.Invalid(.Duration))
 }
+
+test "the clock never invents a position without a track" {
+    let s = State { playback: .Playing }
+    s.validate()?
+    assert position(s, 1000000000) == 0
+}

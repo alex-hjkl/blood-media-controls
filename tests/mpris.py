@@ -29,11 +29,11 @@ def wait_for(service):
     return bus.get_object(service, path)
 
 
-def rejected(call):
+def rejected(call, errors=("NotSupported", "InvalidArgs")):
     try:
         call()
     except dbus.DBusException as error:
-        assert error.get_dbus_name().split(".")[-1] in ("NotSupported", "InvalidArgs")
+        assert error.get_dbus_name().split(".")[-1] in errors
         return
     raise AssertionError("invalid request succeeded")
 
@@ -75,6 +75,9 @@ try:
     for key, value in [("Volume", -1.0), ("Shuffle", True), ("LoopStatus", "Track"), ("Rate", 1.5)]:
         props.Set(player, key, value)
         assert get(key) == (0 if key == "Volume" else value)
+    rejected(lambda: props.Set(player, "Position", dbus.Int64(0)), ("PropertyReadOnly",))
+    rejected(lambda: props.Set(player, "Unknown", True), ("UnknownProperty",))
+    rejected(lambda: props.Set("org.example.Unknown", "Shuffle", True), ("UnknownInterface",))
     rejected(lambda: props.Set(player, "Rate", 3.0))
     rejected(lambda: props.Set(player, "Volume", float("nan")))
     rejected(lambda: props.Set(player, "Shuffle", "true"))

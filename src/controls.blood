@@ -73,6 +73,7 @@ pub fn Controls.close(move c: Controls) needs { Native, std.sys.Net, std.sys.Pol
 }
 
 priv fn position(s: State, elapsed_ns: u64) -> i64 {
+    if s.track is .None { return 0 }
     if s.playback != .Playing { return s.position_us }
     let end = if duration(s) > 0 { duration(s) } else { LIMIT }
     let advance = elapsed_ns.to_f64() / 1000.0 * s.rate
