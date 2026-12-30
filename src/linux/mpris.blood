@@ -16,7 +16,7 @@ priv fn metadata(s: State) -> bus.Value {
         if t.artist != "" { v.push(bus.property("xesam:artist", "as", .Array([.Text(t.artist.clone())]))) }
         if t.album != "" { v.push(bus.property("xesam:album", "s", .Text(t.album.clone()))) }
         if t.url != "" { v.push(bus.property("xesam:url", "s", .Text(t.url.clone()))) }
-        if t.artwork != "" { v.push(bus.property("mpris:artUrl", "s", .Text(t.artwork.clone()))) }
+        if t.artwork_url != "" { v.push(bus.property("mpris:artUrl", "s", .Text(t.artwork_url.clone()))) }
         if t.duration_us > 0 { v.push(bus.property("mpris:length", "x", .I64(t.duration_us))) }
     }
     .Array(move v)

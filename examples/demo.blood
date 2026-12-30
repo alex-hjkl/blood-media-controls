@@ -8,12 +8,6 @@ priv fn track(id: u64) -> media.Track {
         artist: "Blood", album: "Demo", duration_us: LENGTH }
 }
 
-priv fn shift(mut s: media.State, delta: i64) {
-    if delta < -s.position_us { s.position_us = 0 }
-    else if delta > LENGTH - s.position_us { s.position_us = LENGTH }
-    else { s.position_us += delta }
-}
-
 priv fn apply(mut s: media.State, cmd: media.Command) -> bool {
     match cmd {
         .Play => s.playback = .Playing,
@@ -26,7 +20,7 @@ priv fn apply(mut s: media.State, cmd: media.Command) -> bool {
             s.actions.previous = id == 2
             s.position_us = 0
         },
-        .Seek(x) => shift(mut s, x),
+        .Seek(x) => s.position_us = s.seek_target_us(x),
         .Position(x) => s.position_us = x,
         .Rate(x) => s.rate = x,
         .Volume(x) => s.volume = x,
@@ -58,7 +52,7 @@ pub fn main() fails { media.Error, std.sys.IoError } {
             let cmd = c.wait(30000)?
             let now = std.sys.Clock.now()
             if s.playback == .Playing {
-                shift(mut s, ((now - at).to_f64() / 1000.0 * s.rate).to_i64())
+                s.position_us = s.seek_target_us(((now - at).to_f64() / 1000.0 * s.rate).to_i64())
                 if s.position_us == LENGTH { s.playback = .Paused }
             }
             at = now

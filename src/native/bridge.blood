@@ -60,7 +60,7 @@ priv fn snapshot(s: State, metadata_changed: bool = true) -> Snapshot {
 priv fn native_publish(h: u64, s: State, metadata_changed: bool = true) needs { Native } fails { Error } {
     let snap = snapshot(s, metadata_changed)
     let code = if metadata_changed && s.track is .Some(t) {
-        Native.publish(h, snap, t.title, t.artist, t.album, t.artwork)
+        Native.publish(h, snap, t.title, t.artist, t.album, t.artwork_url)
     } else { Native.publish(h, snap, "", "", "", "") }
     if code != 0 { fail Error.Native { operation: .Publish, code } }
 }

@@ -21,6 +21,10 @@ pub enum Command {
     OpenUri(str), Raise, Quit, Like, Dislike, Bookmark, Record, ChannelUp, ChannelDown
 }
 
+/// Use a hidden window or attach to a top-level HWND owned by the calling thread.
+@derive(Copy, Eq, Show)
+pub enum Window { Hidden, Hwnd(u64) }
+
 /// Each player instance needs a distinct MPRIS name suffix.
 pub struct Config {
     id: str
@@ -28,7 +32,7 @@ pub struct Config {
     desktop_entry: str = ""
     schemes: Vec<str> = []
     mime_types: Vec<str> = []
-    window: u64 = 0
+    window: Window = .Hidden
 }
 
 /// Change id when replacing the current item, even for the same URL.
@@ -38,7 +42,7 @@ pub struct Track {
     title: str
     artist: str = ""
     album: str = ""
-    artwork: str = ""
+    artwork_url: str = ""
     url: str = ""
     duration_us: i64 = 0
 }
@@ -78,8 +82,17 @@ pub struct State {
     actions: Actions = Actions {}
 }
 
+@derive(Copy, Eq, Show)
+pub enum Field {
+    Id, Identity, DesktopEntry, Scheme, MimeType, Window,
+    Volume, RateRange, Rate, Position, Duration, Seek, Title, Artist, Album, ArtworkUrl, Url
+}
+
 @derive(Eq, Show)
-pub enum Error { Bus(bus.Error), InvalidState, InvalidConfig, Unavailable, Overflow, WrongThread, Disconnected, Native { operation: Operation, code: i32 } }
+pub enum Error {
+    Bus(bus.Error), Invalid(Field), Unavailable, Overflow, WrongThread, Disconnected,
+    Native { operation: Operation, code: i32 }
+}
 
 // Keep microseconds exactly representable in a double and safe in WinRT ticks.
 priv const LIMIT: i64 = 9007199254740991
@@ -92,17 +105,31 @@ priv fn clean(s: str) -> bool {
 
 pub fn State.validate(s: State) fails { Error } {
     let a = s.actions
-    if !s.volume.is_finite() || s.volume < 0.0 || !s.rate.is_finite() ||
-        !a.min_rate.is_finite() || !a.max_rate.is_finite() ||
-        a.min_rate <= 0.0 || a.min_rate > 1.0 || a.max_rate < 1.0 ||
-        s.rate < a.min_rate || s.rate > a.max_rate ||
-        s.position_us < 0 || s.position_us > LIMIT { fail Error.InvalidState }
+    if !s.volume.is_finite() || s.volume < 0.0 { fail Error.Invalid(.Volume) }
+    if !a.min_rate.is_finite() || !a.max_rate.is_finite() ||
+        a.min_rate <= 0.0 || a.min_rate > 1.0 || a.max_rate < 1.0 { fail Error.Invalid(.RateRange) }
+    if !s.rate.is_finite() || s.rate < a.min_rate || s.rate > a.max_rate { fail Error.Invalid(.Rate) }
+    if s.position_us < 0 || s.position_us > LIMIT { fail Error.Invalid(.Position) }
     if s.track is .Some(t) {
-        if t.duration_us < 0 || t.duration_us > LIMIT ||
-            (t.duration_us > 0 && s.position_us > t.duration_us) ||
-            !clean(t.title) || !clean(t.artist) || !clean(t.album) ||
-            !clean(t.artwork) || !clean(t.url) { fail Error.InvalidState }
-    } else if s.position_us != 0 || a.seek { fail Error.InvalidState }
+        if t.duration_us < 0 || t.duration_us > LIMIT { fail Error.Invalid(.Duration) }
+        if t.duration_us > 0 && s.position_us > t.duration_us { fail Error.Invalid(.Position) }
+        if !clean(t.title) { fail Error.Invalid(.Title) }
+        if !clean(t.artist) { fail Error.Invalid(.Artist) }
+        if !clean(t.album) { fail Error.Invalid(.Album) }
+        if !clean(t.artwork_url) { fail Error.Invalid(.ArtworkUrl) }
+        if !clean(t.url) { fail Error.Invalid(.Url) }
+    } else {
+        if s.position_us != 0 { fail Error.Invalid(.Position) }
+        if a.seek { fail Error.Invalid(.Seek) }
+    }
+}
+
+/// Convert a relative seek on a valid snapshot to a bounded absolute position.
+pub fn State.seek_target_us(s: State, delta_us: i64) -> i64 {
+    if s.track is .None || delta_us <= -s.position_us { return 0 }
+    let end = if duration(s) > 0 { duration(s) } else { LIMIT }
+    if delta_us >= end - s.position_us { return end }
+    s.position_us + delta_us
 }
 
 priv fn duration(s: State) -> i64 {

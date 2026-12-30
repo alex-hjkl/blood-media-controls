@@ -100,20 +100,6 @@ on the owning thread, on the main thread for macOS. Leave the scope normally
 to run deferred cleanup, including on errors. Abrupt process termination and
 Blood traps skip defers.
 
-### Migrating an existing player
-
-| Earlier API | Current API |
-|---|---|
-| `controls.next(0)` | `controls.poll()` |
-| `controls.next(ms)` | `controls.wait(ms)` |
-| `controls.publish(state, true)` | `controls.publish(state, .Seeked)` |
-| `controls.publish(state, false)` | `controls.publish(state)` |
-| `.Rewind(true)`, `.FastForward(false)` | `.Rewind(.Begin)`, `.FastForward(.End)` |
-| `controls.register(mut p, token)` | `media.linux.register(controls, mut p, token)` |
-| `controls.deregister(mut p)` | `media.linux.deregister(controls, mut p)` |
-| `controls.needs_dispatch()` | `media.linux.needs_dispatch(controls)` |
-| `.Native(code)` | `.Native { operation, code }` |
-
 ### State and requests
 
 - Publish the initial snapshot at open. After a request, ask the engine to
@@ -123,8 +109,8 @@ Blood traps skip defers.
   stable numeric ID for the current item and change it when replacing that
   item. Set `track = .None`, disable seeking and zero the position to clear it.
 - `Seek(delta)` is relative and may span the full signed 64-bit range.
-  `Position(target)` is absolute. Check bounds before adding a delta. See
-  [the demo](examples/demo.blood) for overflow-safe arithmetic. Pass
+  `Position(target)` is absolute. Use `state.seek_target_us(delta)` to clamp a
+  relative seek without overflow, as in [the demo](examples/demo.blood). Pass
   `controls.publish(state, .Seeked)?` after a discontinuity to emit MPRIS Seeked.
 - Supply a fresh position when changing rate or playback. Linux extrapolates
   from the monotonic clock on reads, clamped to known duration. macOS and
@@ -135,7 +121,11 @@ Blood traps skip defers.
   1.0 to allow speed changes. Volume is a finite nonnegative multiplier.
 - Text fields accept at most 65,535 UTF-8 bytes and no interior NUL.
   Position and duration must be in 0 through 9,007,199,254,740,991 µs.
-  `state.validate()?` checks a snapshot before any OS call.
+  `state.validate()?` and `config.validate()?` work without host services.
+  `Error.Invalid(field)` identifies the rejected field, for example
+  `.Invalid(.Duration)` or `.Invalid(.RateRange)`.
+- Put an artwork URI in `Track.artwork_url`. Use a trusted local `file:///`
+  URL for portability. The platform notes below cover loader restrictions.
 - Use lowercase URI schemes without a colon in `Config.schemes`. An empty list
   disables OpenUri. Treat requests, especially URIs, as untrusted. Validate the
   resource, MIME type and access policy before opening anything. Never execute
@@ -153,7 +143,8 @@ once before delivering the remaining queue. Switching tracks discards stale
 position, skip, feedback and scan-start requests. Transport commands and scan
 releases survive if still enabled. For example, two quick Next presses advance
 twice when the new item also allows Next. Disabling an action drops pending
-requests for it, even if you immediately enable it again.
+requests for it, even if you immediately enable it again. Narrowing the rate
+range or shortening the track drops requests outside the new limits.
 
 On Linux, keep servicing the connection even when paused. A pass handles
 up to 64 inbound steps to avoid starvation. For readiness-based integration,
@@ -163,7 +154,9 @@ closing. Input timeouts preserve partial frames. D-Bus replies and publication
 have separate one-second write deadlines. Opening uses a five-second deadline.
 
 Validation errors and overflow leave the session usable. Calling `wait`,
-`poll` or `publish` on a different thread returns `Error.WrongThread`.
+`poll`, `publish` or Linux poller registration and removal on a different thread
+returns `Error.WrongThread`. Closing on a different thread violates an assertion.
+Keep the deferred close in the scope that opened the session.
 Transport or native failures can leave partial updates. Further operations
 return `Error.Disconnected`. Close the session, apply your
 own reconnect backoff and open again with the latest state. `Error.Bus`
@@ -202,8 +195,8 @@ requests without a persistent rating or negative-feedback state.
   this library while open. Closing removes its target tokens and restores
   the previous command configuration and Now Playing information. Artwork loads synchronously from a trusted
   local file URL and is cached by URL. Change the URL to refresh it.
-- **Windows** accepts a top-level HWND in `Config.window` owned by the calling
-  thread, or creates a hidden window for zero. Close before destroying a
+- **Windows** creates a hidden window by default. To use an existing top-level
+  window on the calling thread, set `Config.window` to `.Hwnd(handle)`. Close before destroying a
   supplied window. WinRT handles artwork URI access. Some shells cannot load
   local or restricted resources. SMTC has no enable switches for every event,
   so the adapter filters unsupported requests.

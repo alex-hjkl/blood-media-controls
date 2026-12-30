@@ -14,27 +14,29 @@ pub linear struct Controls {
     priv buffered: bool = false
 }
 
-priv fn validate_config(cfg: Config) fails { Error } {
-    if cfg.id.len() > 255 || cfg.identity == "" || !clean(cfg.identity) || !clean(cfg.desktop_entry) ||
-        !bus.valid_bus_name("$ROOT.${cfg.id}") { fail Error.InvalidConfig }
+pub fn Config.validate(cfg: Config) fails { Error } {
+    if cfg.id.len() > 255 || !bus.valid_bus_name("$ROOT.${cfg.id}") { fail Error.Invalid(.Id) }
+    if cfg.identity == "" || !clean(cfg.identity) { fail Error.Invalid(.Identity) }
+    if !clean(cfg.desktop_entry) { fail Error.Invalid(.DesktopEntry) }
+    if cfg.window is .Hwnd(0) { fail Error.Invalid(.Window) }
     for scheme in cfg.schemes {
         if scheme == "" || !clean(scheme) || !std.text.is_ascii_lower(scheme.byte(0)) {
-            fail Error.InvalidConfig
+            fail Error.Invalid(.Scheme)
         }
         for i in 1..scheme.len() {
             let b = scheme.byte(i)
             if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) &&
-                b != '+' && b != '-' && b != '.' { fail Error.InvalidConfig }
+                b != '+' && b != '-' && b != '.' { fail Error.Invalid(.Scheme) }
         }
     }
-    for mime in cfg.mime_types { if !clean(mime) { fail Error.InvalidConfig } }
+    for mime in cfg.mime_types { if !clean(mime) { fail Error.Invalid(.MimeType) } }
 }
 
 /// Acquire a system session. Close on the same thread, including on failure paths.
 pub fn open(move cfg: Config, s: State = State {}) -> Controls
     needs { Native, std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Poll }
     fails { Error, std.sys.IoError } {
-    validate_config(cfg)?
+    cfg.validate()?
     s.validate()?
     let at = std.sys.Clock.now()
     if std.os.target() is .Linux {
@@ -51,7 +53,7 @@ pub fn open(move cfg: Config, s: State = State {}) -> Controls
         }
         return Controls { cfg, state: s.clone(), at, backend: .Linux(Mpris { conn, obj }) }
     }
-    let handle = Native.create(cfg.window)
+    let handle = Native.create(match cfg.window { .Hidden => 0, .Hwnd(h) => h })
     if handle == 0 { fail Error.Unavailable }
     errdefer Native.destroy(handle)
     native_publish(handle, s)?

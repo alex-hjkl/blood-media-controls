@@ -4,14 +4,14 @@ test "reject inconsistent snapshots before publication" {
     let s = State {}
     s.validate()?
     s.actions.seek = true
-    assert (try s.validate()) is .Err(.InvalidState)
+    assert (try s.validate()) is .Err(.Invalid(.Seek))
     s.track = .Some(Track { id: 1, title: "Test", duration_us: 10 })
     s.position_us = 11
-    assert (try s.validate()) is .Err(.InvalidState)
+    assert (try s.validate()) is .Err(.Invalid(.Position))
     s.position_us = 10
     s.validate()?
     s.actions.min_rate = 0.0
-    assert (try s.validate()) is .Err(.InvalidState)
+    assert (try s.validate()) is .Err(.Invalid(.RateRange))
 }
 
 test "filter requests against current capabilities" {
@@ -111,4 +111,21 @@ pub fn bench_position(mut b: std.perf.Bencher) -> u64 {
     let elapsed = 0u64
     while b.step() { elapsed = position(s, elapsed + 1000).to_u64() * 1000 }
     elapsed
+}
+
+test "relative seek clamps both extremes without overflow" {
+    let s = State { track: .Some(Track { id: 1, title: "", duration_us: 100 }), position_us: 25 }
+    assert s.seek_target_us(std.i64.MIN) == 0
+    assert s.seek_target_us(std.i64.MAX) == 100
+    assert s.seek_target_us(-20) == 5
+    s.track = .Some(Track { id: 2, title: "" })
+    assert s.seek_target_us(std.i64.MAX) == LIMIT
+    assert State {}.seek_target_us(12) == 0
+}
+
+test "validation identifies the offending field" {
+    let cfg = Config { id: "app", identity: "Demo", window: .Hwnd(0) }
+    assert (try cfg.validate()) is .Err(.Invalid(.Window))
+    let state = State { track: .Some(Track { id: 1, title: "", duration_us: -1 }) }
+    assert (try state.validate()) is .Err(.Invalid(.Duration))
 }

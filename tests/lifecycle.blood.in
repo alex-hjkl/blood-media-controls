@@ -18,7 +18,7 @@ pub fn main() -> u8 fails { media.Error, std.sys.IoError } {
                 c.publish(media.State { rate: 0.0 })?
                 false
             } catch {
-                media.Error.InvalidState => true,
+                media.Error.Invalid(.Rate) => true,
                 _ => ?,
             }
             if !bad { return 2 }
