@@ -9,7 +9,7 @@ worker or required event loop.
 The package name is `media`. It pins [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
 and [blood-bus 0.7.0](https://github.com/alex-hjkl/blood-bus/tree/v0.7.0).
 Linux and macOS have been exercised locally. **Windows support is experimental.**
-The Windows CI job includes an SMTC smoke test. Hardware key routing and
+The SMTC smoke test and demo passed on Windows Server 2025 in CI. Hardware key routing and
 headset behavior depend on OS policy and have not been verified.
 
 ## Try it
@@ -183,7 +183,8 @@ failed. `Error.Native` identifies the failing operation and signed platform erro
 | Multiple players | Unique names | One per process | One per HWND |
 
 The matrix describes the adapters. OS versions, remote devices and clients
-decide which controls appear. Windows entries await runtime confirmation.
+decide which controls appear. Windows CI checks SMTC state and command delivery with a synthetic event.
+Desktop shell behavior and physical devices still need manual testing.
 `Rewind(.Begin)` and `FastForward(.Begin)` indicate a press. Only macOS supplies
 the corresponding `.End` events. Feedback actions on macOS are
 requests without a persistent rating or negative-feedback state.
