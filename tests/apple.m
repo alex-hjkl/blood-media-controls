@@ -16,13 +16,14 @@ int main() {
             assert([info.nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] doubleValue] == 2);
             assert(info.playbackState == MPNowPlayingPlaybackStatePlaying);
             BMCInbox *inbox = ((__bridge BMCSession *)(void *)h)->inbox;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                assert(push(&inbox->queue, Play, 0));
+            assert(deliver(inbox, Pause, nil) == MPRemoteCommandHandlerStatusCommandFailed);
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+                assert(deliver(inbox, Play, nil) == MPRemoteCommandHandlerStatusSuccess);
             });
             double value;
             assert(bmc_next(h, 500, &value) == Play);
             bmc_destroy(h);
-            assert(!push(&inbox->queue, Play, 0));
+            assert(deliver(inbox, Play, nil) == MPRemoteCommandHandlerStatusCommandFailed);
             assert(!info.nowPlayingInfo && !commands.playCommand.enabled);
         }
     }

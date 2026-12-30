@@ -55,6 +55,16 @@ static double argument(Key key, MPRemoteCommandEvent *event) {
     }
 }
 
+static MPRemoteCommandHandlerStatus deliver(BMCInbox *inbox, Key key, MPRemoteCommandEvent *event) {
+    double value = argument(key, event);
+    @synchronized (inbox) {
+        if (!push(&inbox->queue, key, value)) return MPRemoteCommandHandlerStatusCommandFailed;
+    }
+    CFRunLoopSourceSignal(inbox->source);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+    return MPRemoteCommandHandlerStatusSuccess;
+}
+
 uintptr_t bmc_create(uint64_t window) {
     @autoreleasepool {
         (void)window;
@@ -79,12 +89,7 @@ uintptr_t bmc_create(uint64_t window) {
             Key key = (Key)++index;
             command.enabled = NO;
             id token = [command addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
-                @synchronized (inbox) {
-                    if (!push(&inbox->queue, key, argument(key, event))) return MPRemoteCommandHandlerStatusCommandFailed;
-                }
-                CFRunLoopSourceSignal(inbox->source);
-                CFRunLoopWakeUp(CFRunLoopGetMain());
-                return MPRemoteCommandHandlerStatusSuccess;
+                return deliver(inbox, key, event);
             }];
             [s->tokens addObject:token];
         }
