@@ -2,6 +2,7 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+version=$(sed -n 's/^ *version: "\([^"]*\)"/\1/p' package.blood)
 mkdir "$tmp/library" "$tmp/app"
 cp -R src native package.blood package.lock "$tmp/library"
 (
@@ -9,31 +10,14 @@ cp -R src native package.blood package.lock "$tmp/library"
     git init -q
     git add .
     git -c user.name=Test -c user.email=test@example.invalid commit -qm snapshot
-    git tag v0.1.0
+    git tag "v$version"
 )
 cp tests/lifecycle.blood.in "$tmp/app/lifecycle.blood"
 cp examples/minimal.blood "$tmp/app/main.blood"
+# Exercise the exact README manifest with a locally tagged source snapshot.
+awk '/^```blood$/ { copy=1; next } copy && /^```$/ { exit } copy' README.md |
+    sed "s|https://github.com/alex-hjkl/blood-media-controls.git|file://$tmp/library|" >"$tmp/app/package.blood"
 cd "$tmp/app"
-cat >package.blood <<MANIFEST
-Package {
-    name: "app"
-    ffi: Ffi {}
-    toolchain: "0.0.28"
-    caps: [.Net, .Clock, .Env, .Fs, .Random]
-    deps: [Dep {
-        name: "media"
-        source: .Git { url: "file://$tmp/library", tag: "v0.1.0" }
-        caps: [.Net, .Clock, .Env, .Fs, .Random]
-        allow_ffi: true
-    }]
-    grants: [Grant {
-        via: ["media", "bus"]
-        source: .Git { url: "https://github.com/alex-hjkl/blood-bus.git" }
-        caps: [.Net, .Clock, .Env, .Fs, .Random]
-        allow_ffi: true
-    }]
-}
-MANIFEST
 blood pkg lock
 blood --frozen check
 blood --frozen build --dev app.main -o client

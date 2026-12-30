@@ -1,13 +1,16 @@
 # blood-media-controls
 
+[![CI](https://github.com/alex-hjkl/blood-media-controls/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alex-hjkl/blood-media-controls/actions/workflows/ci.yml)
+
 Publish Now Playing information and receive system media requests from Blood.
 Your player owns playback. There is no audio engine, UI dependency, background
 worker or required event loop.
 
 The package name is `media`. It pins [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
 and [blood-bus 0.7.0](https://github.com/alex-hjkl/blood-bus/tree/v0.7.0).
-Linux and macOS have been exercised locally. The current Windows adapter is
-unverified. The Windows CI job builds and runs a separate SMTC smoke test.
+Linux and macOS have been exercised locally. **Windows support is experimental.**
+The Windows CI job includes an SMTC smoke test. Hardware key routing and
+headset behavior depend on OS policy and have not been verified.
 
 ## Try it
 
@@ -48,9 +51,9 @@ dbus-run-session -- bash -ec '
 
 ## Use in a project
 
-No release is required. Use the absolute Git URL of this checkout and the
-commit printed by `git rev-parse HEAD`. Replace the two placeholders below,
-run `blood pkg lock` and commit the lockfile. A workspace puts the toolchain
+For a standalone application, start with this `package.blood`. In an existing
+project, merge the dependency, capabilities and grant. Run `blood pkg lock`
+and commit the lockfile. A workspace puts the toolchain
 and grants in its root manifest. Blood checks transitive grants even when
 building a target where the bus code is eliminated.
 
@@ -62,7 +65,7 @@ Package {
     ffi: Ffi {}
     deps: [Dep {
         name: "media"
-        source: .Git { url: "file:///absolute/path/to/blood-media-controls", rev: "FULL_COMMIT" }
+        source: .Git { url: "https://github.com/alex-hjkl/blood-media-controls.git", tag: "v0.1.0" }
         caps: [.Net, .Clock, .Env, .Fs, .Random]
         allow_ffi: true
     }]
@@ -217,3 +220,7 @@ and [desktop interop](https://learn.microsoft.com/en-us/windows/win32/api/system
 [Souvlaki](https://github.com/Sinono3/souvlaki), [mpv](https://github.com/mpv-player/mpv/blob/master/osdep/mac/remote_command_center.swift)
 and [Chromium](https://github.com/chromium/chromium/blob/main/components/system_media_controls/system_media_controls.h)
 informed the split between OS requests, enabled actions and player-owned state.
+
+## License
+
+[MIT](LICENSE)
