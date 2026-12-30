@@ -35,7 +35,7 @@ typedef struct {
 
 static void release_events(Events *q) {
     if (InterlockedDecrement(&q->refs) == 0) {
-        CloseHandle(q->ready);
+        if (q->ready) CloseHandle(q->ready);
         free(q);
     }
 }
@@ -156,7 +156,7 @@ void bmc_destroy(uintptr_t handle) {
     if (s->subscribed > name##Slot) s->field->lpVtbl->remove_##event(s->field, s->tokens[name##Slot]);
     SUBSCRIPTIONS(REVOKE)
 #undef REVOKE
-    if (c) {
+    if (c && s->subscribed == slotCount) {
         c->lpVtbl->put_IsEnabled(c, false);
         MEDIA(ISystemMediaTransportControlsDisplayUpdater) *d = NULL;
         if (SUCCEEDED(c->lpVtbl->get_DisplayUpdater(c, &d))) {
@@ -347,9 +347,9 @@ int bmc_next(uintptr_t h, uint32_t ms, double *value) {
         ReleaseSRWLockExclusive(&q->lock);
         ULONGLONG now = GetTickCount64();
         if (key || now >= end) return key;
-        DWORD result = MsgWaitForMultipleObjectsEx(1, &q->ready, (DWORD)(end - now), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        DWORD result = MsgWaitForMultipleObjectsEx(1, &q->ready, (DWORD)min(end - now, INFINITE - 1ULL), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (result == WAIT_FAILED) return E_FAIL;
-        if (result == WAIT_TIMEOUT) return 0;
+        if (result == WAIT_TIMEOUT) continue;
         if (result == WAIT_OBJECT_0 + 1) {
             MSG msg;
             if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {

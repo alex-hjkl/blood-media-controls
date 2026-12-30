@@ -20,11 +20,12 @@ static void wake(void *context) { (void)context; }
         CFRunLoopSourceContext context = {0};
         context.perform = wake;
         source = CFRunLoopSourceCreate(NULL, 0, &context);
+        if (!source) return nil;
         CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
     }
     return self;
 }
-- (void)dealloc { CFRelease(source); }
+- (void)dealloc { if (source) CFRelease(source); }
 @end
 
 @interface BMCSession : NSObject {
@@ -72,7 +73,7 @@ static MPRemoteCommandHandlerStatus deliver(BMCInbox *inbox, Key key, MPRemoteCo
     return MPRemoteCommandHandlerStatusSuccess;
 }
 
-uintptr_t bmc_create(uint64_t window) {
+static uintptr_t create_session(uint64_t window, unsigned targetLimit) {
     @autoreleasepool {
         (void)window;
         if (![NSThread isMainThread] || active) return 0;
@@ -82,6 +83,7 @@ uintptr_t bmc_create(uint64_t window) {
         s->tokens = [NSMutableDictionary dictionary];
         s->savedEnabled = [NSMutableDictionary dictionary];
         s->inbox = [BMCInbox new];
+        if (!s->inbox) return 0;
         active = true;
         s->commands = @{
             @(Play): center.playCommand,
@@ -117,13 +119,21 @@ uintptr_t bmc_create(uint64_t window) {
             Key key = (Key)number.unsignedIntValue;
             s->savedEnabled[number] = @(command.enabled);
             command.enabled = NO;
-            id token = [command addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+            id token = s->tokens.count == targetLimit ? nil : [command addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
                 return deliver(inbox, key, event);
             }];
+            if (!token) {
+                bmc_destroy((uintptr_t)CFBridgingRetain(s));
+                return 0;
+            }
             s->tokens[number] = token;
         }
         return (uintptr_t)CFBridgingRetain(s);
     }
+}
+
+uintptr_t bmc_create(uint64_t window) {
+    return create_session(window, UINT_MAX);
 }
 
 void bmc_destroy(uintptr_t handle) {
@@ -131,9 +141,10 @@ void bmc_destroy(uintptr_t handle) {
         BMCSession *s = CFBridgingRelease((void *)handle);
         @synchronized (s->inbox) { s->inbox->queue.closed = true; }
         CFRunLoopSourceInvalidate(s->inbox->source);
-        for (NSNumber *number in s->commands) {
+        for (NSNumber *number in s->savedEnabled) {
             MPRemoteCommand *command = s->commands[number];
-            [command removeTarget:s->tokens[number]];
+            id token = s->tokens[number];
+            if (token) [command removeTarget:token];
             command.enabled = [s->savedEnabled[number] boolValue];
         }
         MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;

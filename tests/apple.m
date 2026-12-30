@@ -14,6 +14,12 @@ int main() {
         for (int i = 0; i < 3; ++i) {
             MPRemoteCommandCenter.sharedCommandCenter.pauseCommand.enabled = YES;
             MPRemoteCommandCenter.sharedCommandCenter.playCommand.enabled = NO;
+            MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
+            NSArray *intervals = center.skipForwardCommand.preferredIntervals;
+            assert(!create_session(0, i * 8));
+            assert(!center.playCommand.enabled && center.pauseCommand.enabled);
+            assert(intervals == center.skipForwardCommand.preferredIntervals ||
+                   [intervals isEqual:center.skipForwardCommand.preferredIntervals]);
             uintptr_t h = bmc_create(0);
             assert(h && !bmc_create(0));
             Snapshot s = {42, 60000000, 2000000, 1.5, 1, 2, 1u << Play, 2, 1, 1, 1, 1};
