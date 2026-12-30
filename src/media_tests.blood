@@ -1,0 +1,32 @@
+namespace media
+
+test "reject inconsistent snapshots before publication" {
+    let s = State {}
+    s.validate()?
+    s.actions.seek = true
+    assert (try s.validate()) is .Err(.InvalidState)
+    s.track = .Some(Track { id: 1, title: "Test", duration_us: 10 })
+    s.position_us = 11
+    assert (try s.validate()) is .Err(.InvalidState)
+    s.position_us = 10
+    s.validate()?
+    s.actions.min_rate = 0.0
+    assert (try s.validate()) is .Err(.InvalidState)
+}
+
+test "filter requests against current capabilities" {
+    let s = State { actions: Actions { pause: false, max_rate: 2.0 } }
+    assert allowed(s, .Toggle)
+    s.playback = .Playing
+    assert !allowed(s, .Toggle)
+    assert !allowed(s, .Next)
+    assert allowed(s, .Rate(2.0))
+    assert !allowed(s, .Rate(2.1))
+}
+
+test "nonfinite values cannot pass validation" (seed: u64, mut t: std.Tape) {
+    let v = std.f64.from_bits(t.pick(std.u64.MAX))
+    let s = State { volume: v, actions: Actions { volume: true } }
+    assert ((try s.validate()) is .Ok(_)) == (v.is_finite() && v >= 0.0)
+    assert allowed(s, .Volume(v)) == (v.is_finite() && v >= 0.0)
+}

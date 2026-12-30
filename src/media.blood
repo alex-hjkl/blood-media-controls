@@ -1,0 +1,122 @@
+namespace media
+
+@derive(Copy, Eq, Show)
+pub enum Playback { Stopped, Paused, Playing }
+@derive(Copy, Eq, Show)
+pub enum Repeat { Off, One, All }
+
+/// Times are signed microseconds. Seek is relative, Position absolute.
+@derive(Eq, Show)
+pub enum Command {
+    Play, Pause, Toggle, Stop, Next, Previous,
+    Seek(i64), Position(i64), Rewind(bool), FastForward(bool),
+    Shuffle(bool), Loop(Repeat), Rate(f64), Volume(f64),
+    OpenUri(str), Raise, Quit, Like, Dislike, Bookmark, Record, ChannelUp, ChannelDown
+}
+
+/// Each player instance needs a distinct MPRIS name suffix.
+pub struct Config {
+    id: str
+    identity: str
+    desktop_entry: str = ""
+    schemes: Vec<str> = []
+    mime_types: Vec<str> = []
+    window: u64 = 0
+}
+
+/// Change id when replacing the current item, even for the same URL.
+@derive(Eq)
+pub struct Track {
+    id: u64
+    title: str
+    artist: str = ""
+    album: str = ""
+    artwork: str = ""
+    url: str = ""
+    duration_us: i64 = 0
+}
+
+@derive(Copy, Eq)
+pub struct Actions {
+    play: bool = true
+    pause: bool = true
+    stop: bool = true
+    next: bool = false
+    previous: bool = false
+    seek: bool = false
+    scan: bool = false
+    shuffle: bool = false
+    repeat: bool = false
+    volume: bool = false
+    raise: bool = false
+    quit: bool = false
+    like: bool = false
+    dislike: bool = false
+    bookmark: bool = false
+    record: bool = false
+    channels: bool = false
+    min_rate: f64 = 1.0
+    max_rate: f64 = 1.0
+}
+
+@derive(Eq)
+pub struct State {
+    track: Option<Track> = .None
+    playback: Playback = .Stopped
+    position_us: i64 = 0
+    rate: f64 = 1.0
+    volume: f64 = 1.0
+    shuffle: bool = false
+    repeat: Repeat = .Off
+    actions: Actions = Actions {}
+}
+
+@derive(Eq, Show)
+pub enum Error { InvalidState, InvalidConfig, Unavailable, Overflow, Native(i32) }
+
+// Keep microseconds exactly representable in a double and safe in WinRT ticks.
+priv const LIMIT: i64 = 9007199254740991
+
+priv fn clean(s: str) -> bool {
+    if s.len() > 65535 { return false }
+    for i in 0..s.len() { if s.byte(i) == 0 { return false } }
+    true
+}
+
+pub fn State.validate(s: State) fails { Error } {
+    let a = s.actions
+    if !s.volume.is_finite() || s.volume < 0.0 || !s.rate.is_finite() ||
+        !a.min_rate.is_finite() || !a.max_rate.is_finite() ||
+        a.min_rate <= 0.0 || a.min_rate > 1.0 || a.max_rate < 1.0 ||
+        s.rate < a.min_rate || s.rate > a.max_rate ||
+        s.position_us < 0 || s.position_us > LIMIT { fail Error.InvalidState }
+    if s.track is .Some(t) {
+        if t.duration_us < 0 || t.duration_us > LIMIT ||
+            (t.duration_us > 0 && s.position_us > t.duration_us) ||
+            !clean(t.title) || !clean(t.artist) || !clean(t.album) ||
+            !clean(t.artwork) || !clean(t.url) { fail Error.InvalidState }
+    } else if s.position_us != 0 || a.seek { fail Error.InvalidState }
+}
+
+priv fn duration(s: State) -> i64 {
+    if s.track is .Some(t) { return t.duration_us }
+    0
+}
+
+priv fn allowed(s: State, cmd: Command) -> bool {
+    let a = s.actions
+    match cmd {
+        .Play => a.play, .Pause => a.pause, .Stop => a.stop,
+        .Toggle => if s.playback == .Playing { a.pause } else { a.play },
+        .Next => a.next, .Previous => a.previous,
+        .Seek(_) => a.seek,
+        .Position(x) => a.seek && x >= 0 && x <= LIMIT && (duration(s) == 0 || x <= duration(s)),
+        .FastForward(_) | .Rewind(_) => a.scan,
+        .Shuffle(_) => a.shuffle, .Loop(_) => a.repeat,
+        .Rate(x) => a.min_rate != a.max_rate && x >= a.min_rate && x <= a.max_rate,
+        .Volume(x) => a.volume && x.is_finite() && x >= 0.0,
+        .Raise => a.raise, .Quit => a.quit, .OpenUri(_) => true,
+        .Like => a.like, .Dislike => a.dislike, .Bookmark => a.bookmark,
+        .Record => a.record, .ChannelUp | .ChannelDown => a.channels,
+    }
+}

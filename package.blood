@@ -1,0 +1,9 @@
+Package {
+    name: "media"
+    version: "0.1.0"
+    toolchain: "0.0.28"
+    src: "src"
+    caps: [.Net, .Clock, .Env, .Fs, .Random, .Stdio]
+    ffi: Ffi {}
+    deps: [Dep { name: "bus", source: .Git { url: "https://github.com/alex-hjkl/blood-bus.git", tag: "v0.6.0" }, caps: [.Clock, .Env, .Fs, .Net, .Random], allow_ffi: true }]
+}

@@ -1,0 +1,14 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "bus"
+      url: "https://github.com/alex-hjkl/blood-bus.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "0ecc9e2efcd912e133b40a8ba4c4ac603b3b4052"
+      hash: "blake3:cbfc9453c9e8e765b0d08241b50fdb811613f8c366f308238ac92b431229a897"
+      caps: [.Clock, .Env, .Fs, .Net, .Random]
+      allow_ffi: true
+    }
+  ]
+}
