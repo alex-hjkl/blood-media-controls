@@ -60,4 +60,3 @@ priv fn publish_linux(mut m: Mpris, old: State, s: State, seeked: bool)
         let _ = m.conn.send(move signal, until)?
     }
 }
-
