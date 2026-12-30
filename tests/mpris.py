@@ -5,6 +5,10 @@ import time
 import xml.etree.ElementTree as ET
 
 import dbus
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+DBusGMainLoop(set_as_default=True)
 
 root = "org.mpris.MediaPlayer2"
 player = root + ".Player"
@@ -47,6 +51,12 @@ try:
     assert xml.find(f"interface[@name='{player}']/signal[@name='Seeked']/arg").get("type") == "x"
     assert props.GetAll(root)["Identity"] == "Blood Demo"
     assert get("PlaybackStatus") == "Stopped"
+    changes, jumps = [], []
+    obj.connect_to_signal("PropertiesChanged", lambda iface, values, invalid:
+                          changes.append(dict(values)), dbus_interface=dbus.PROPERTIES_IFACE)
+    obj.connect_to_signal("Seeked", jumps.append, dbus_interface=player)
+    assert not str(get("Metadata")["mpris:trackid"]).startswith("/org/mpris")
+
     meta = get("Metadata")
     assert meta["xesam:artist"] == ["Blood"] and meta["mpris:length"] == 180000000
     sp.run(["playerctl", "-p", "blood_demo", "play"], check=True)
@@ -71,6 +81,19 @@ try:
     rejected(lambda: p.OpenUri("file:///tmp/x"))
     rejected(lambda: obj.Raise(dbus_interface=root))
     assert get("Rate") == 1.5
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        while context.pending():
+            context.iteration(False)
+        if any(c.get("Rate") == 1.5 for c in changes):
+            break
+        time.sleep(0.01)
+    assert jumps == [5000000, 4000000], jumps
+    assert any(c.get("PlaybackStatus") == "Paused" for c in changes)
+    assert all("Position" not in c for c in changes)
+    assert any(c.get("Rate") == 1.5 for c in changes)
+
     assert other.Get(player, "Volume", dbus_interface=dbus.PROPERTIES_IFACE) == 1.0
     for target, child in [(other, second), (obj, first)]:
         target.Quit(dbus_interface=root)

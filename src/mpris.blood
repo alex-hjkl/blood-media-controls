@@ -6,7 +6,7 @@ priv const PLAYER: str = "org.mpris.MediaPlayer2.Player"
 priv const BAD: str = "org.freedesktop.DBus.Error.InvalidArgs"
 priv const DENIED: str = "org.freedesktop.DBus.Error.NotSupported"
 
-priv fn track_path(id: u64) -> str { "/org/mpris/MediaPlayer2/Track/$id" }
+priv fn track_path(id: u64) -> str { "/blood/media/track/$id" }
 
 priv fn metadata(s: State) -> bus.Value {
     let v: Vec<bus.Value> = []

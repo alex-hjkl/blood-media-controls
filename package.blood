@@ -17,4 +17,5 @@ Package {
         }
     }
     deps: [Dep { name: "bus", source: .Git { url: "https://github.com/alex-hjkl/blood-bus.git", tag: "v0.6.0" }, caps: [.Clock, .Env, .Fs, .Net, .Random], allow_ffi: true }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
 }

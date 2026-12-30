@@ -52,3 +52,31 @@ test "playback clock is bounded" {
     assert position(s, 1000) == 12
     assert position(s, std.u64.MAX) == 100
 }
+
+test "playing position stays monotonic and inside the current item" {
+    verify.property(seed: 275, trials: 500) { mut t =>
+        let duration = t.pick(1000000000).to_i64() + 1
+        let start = t.pick(duration.to_u64()).to_i64()
+        let rate = (t.pick(100) + 1).to_f64() / 10.0
+        let s = State { playback: .Playing, position_us: start, rate,
+            actions: Actions { min_rate: 0.1, max_rate: 10.0 },
+            track: .Some(Track { id: 1, title: "", duration_us: duration }) }
+        let elapsed = t.draw<u64>()
+        let x = position(s, elapsed / 2)
+        let y = position(s, elapsed)
+        start <= x && x <= y && y <= duration
+    }
+}
+
+test "all combinations of native capabilities agree with dispatch" (seed: u64, mut t: std.Tape) {
+    let a = Actions { play: t.pick(2) == 1, pause: t.pick(2) == 1, seek: t.pick(2) == 1,
+        next: t.pick(2) == 1, previous: t.pick(2) == 1, scan: t.pick(2) == 1,
+        repeat: t.pick(2) == 1, shuffle: t.pick(2) == 1, record: t.pick(2) == 1,
+        like: t.pick(2) == 1, dislike: t.pick(2) == 1, bookmark: t.pick(2) == 1,
+        channels: t.pick(2) == 1, max_rate: 1.0 + t.pick(2).to_f64() }
+    let s = State { actions: a, track: .Some(Track { id: 1, title: "" }) }
+    let mask = snapshot(s).enabled
+    for i in 1..21 {
+        assert (decode(s, i.to_i32(), 1.0)? is .Some(_)) == (mask & (1u32 << i.to_u32()) != 0)
+    }
+}
