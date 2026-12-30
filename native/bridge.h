@@ -20,13 +20,24 @@ typedef struct {
     bool overflow, closed;
 } Inbox;
 
+static inline bool accepts(const Snapshot *s, Key key, double value) {
+    if (!allows(s, key)) return false;
+    switch (key) {
+        case Position: return value >= 0 && value <= 9007199254740991.0 &&
+                              (!s->duration || value <= s->duration);
+        case Rate: return value >= s->low && value <= s->high;
+        default: return true;
+    }
+}
+
 static inline void update(Inbox *q, const Snapshot *s) {
     bool switched = s->id != q->current.id || s->present != q->current.present;
-    if (switched || s->enabled != q->current.enabled) {
+    if (switched || s->enabled != q->current.enabled || s->duration != q->current.duration ||
+        s->low != q->current.low || s->high != q->current.high) {
         unsigned kept = 0;
         for (unsigned i = 0; i < q->count; ++i) {
             Event e = q->events[(q->head + i) % CAPACITY];
-            if (!allows(s, e.key)) continue;
+            if (!accepts(s, e.key, e.value)) continue;
             if (switched) {
                 switch (e.key) {
                     case Position: case Forward: case Backward: case Like: case Dislike: case Bookmark:
@@ -44,22 +55,19 @@ static inline void update(Inbox *q, const Snapshot *s) {
     q->current = *s;
 }
 static inline bool push(Inbox *q, Key key, double value) {
-    if (q->closed || !allows(&q->current, key)) return false;
+    if (q->closed || !accepts(&q->current, key, value)) return false;
     if (q->count == CAPACITY) { q->overflow = true; return false; }
     q->events[(q->head + q->count++) % CAPACITY] = (Event){key, value};
     return true;
 }
 static inline int pop(Inbox *q, double *value) {
     if (q->overflow) { q->overflow = false; return -1; }
-    while (q->count) {
-        Event e = q->events[q->head];
-        q->head = (q->head + 1) % CAPACITY;
-        --q->count;
-        if (!allows(&q->current, e.key)) continue;
-        *value = e.value;
-        return e.key;
-    }
-    return 0;
+    if (!q->count) return 0;
+    Event e = q->events[q->head];
+    q->head = (q->head + 1) % CAPACITY;
+    --q->count;
+    *value = e.value;
+    return e.key;
 }
 
 uintptr_t bmc_create(uint64_t window);

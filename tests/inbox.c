@@ -69,6 +69,23 @@ int main(void) {
     assert(pop(&q, &value) == Next);
     assert(pop(&q, &value) == Pause);
     assert(!pop(&q, &value));
+    s.enabled |= (1u << Rate) | (1u << Rewind) | (1u << Like);
+    s.low = 1;
+    s.high = 2;
+    update(&q, &s);
+    assert(push(&q, Rate, 2) && push(&q, Position, 90) && push(&q, Next, 0));
+    s.high = 1.5;
+    s.duration = 80;
+    update(&q, &s);
+    assert(!push(&q, Rate, 2) && !push(&q, Position, 90));
+    s.high = 2;
+    s.duration = 100;
+    update(&q, &s);
+    assert(pop(&q, &value) == Next && !pop(&q, &value));
+    assert(push(&q, Rewind, 1) && push(&q, Like, 1) && push(&q, Rewind, 0));
+    ++s.id;
+    update(&q, &s);
+    assert(pop(&q, &value) == Rewind && value == 0 && !pop(&q, &value));
     q.closed = true;
     assert(!push(&q, Next, 0));
 }

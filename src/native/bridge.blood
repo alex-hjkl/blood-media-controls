@@ -23,11 +23,25 @@ pub extern service Native {
     priv fn next(handle: u64, ms: u32, mut value: f64) -> i32 = "bmc_next"
 }
 
+priv fn enabled(s: State, key: Key) -> bool {
+    let a = s.actions
+    match key {
+        .Play => a.play, .Pause => a.pause, .Stop => a.stop,
+        .Toggle => if s.playback == .Playing { a.pause } else { a.play },
+        .Next => a.next, .Previous => a.previous,
+        .Forward | .Backward | .Position => a.seek,
+        .Rewind | .FastForward => a.scan,
+        .Shuffle => a.shuffle, .Repeat => a.repeat, .Rate => a.min_rate != a.max_rate,
+        .Like => a.like, .Dislike => a.dislike, .Bookmark => a.bookmark,
+        .Record => a.record, .ChannelUp | .ChannelDown => a.channels,
+    }
+}
+
 priv fn snapshot(s: State, metadata_changed: bool = true) -> Snapshot {
     let a = s.actions
     let mask = 0u32
     for i in 0..std.Variants.count<Key>() {
-        if std.Variants.at<Key>(i) is .Some(key) && allowed(s, command(key, 1.0)) {
+        if std.Variants.at<Key>(i) is .Some(key) && enabled(s, key) {
             mask |= 1u32 << (i.to_u32() + 1)
         }
     }
