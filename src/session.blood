@@ -1,0 +1,146 @@
+namespace media
+
+priv linear struct Mpris { conn: bus.Connection, obj: bus.Object }
+
+pub linear struct Controls {
+    priv cfg: Config
+    priv state: State
+    priv at: u64
+    priv linux: Option<Mpris>
+    priv handle: u64
+}
+
+priv fn validate_config(cfg: Config) fails { Error } {
+    if cfg.identity == "" || !clean(cfg.identity) || !clean(cfg.desktop_entry) ||
+        !bus.valid_bus_name("$ROOT.${cfg.id}") { fail Error.InvalidConfig }
+    for scheme in cfg.schemes {
+        if scheme == "" || !clean(scheme) { fail Error.InvalidConfig }
+    }
+    for mime in cfg.mime_types { if !clean(mime) { fail Error.InvalidConfig } }
+}
+
+/// Acquire a system session. Close on the same thread, including on failure paths.
+pub fn open(move cfg: Config, s: State = State {}) -> Controls
+    needs { Native, std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Poll }
+    fails { Error, bus.Error, std.sys.IoError } {
+    validate_config(cfg)?
+    s.validate()?
+    let at = std.sys.Clock.now()
+    if std.os.target() is .Linux {
+        let obj = object(cfg, s)?
+        let until = bus.timeout_ms(5000)
+        let conn = bus.session(until)?
+        errdefer bus.Connection.close(move conn)
+        conn.claim("$ROOT.${cfg.id}", until)?
+        return Controls { cfg, state: s.clone(), at, linux: .Some(Mpris { conn, obj }), handle: 0 }
+    }
+    let handle = Native.create(cfg.window)
+    if handle == 0 { fail Error.Unavailable }
+    errdefer Native.destroy(handle)
+    native_publish(handle, s)?
+    Controls { cfg, state: s.clone(), at, linux: .None, handle }
+}
+
+pub fn Controls.close(move c: Controls) needs { Native, std.sys.Net, std.sys.Poll } {
+    let Controls { linux, handle, .. } = move c
+    if move linux is .Some(m) { let Mpris { conn, .. } = move m; bus.Connection.close(move conn) }
+    if !(std.os.target() is .Linux) { Native.destroy(handle) }
+}
+
+priv fn position(s: State, elapsed_ns: u64) -> i64 {
+    if s.playback != .Playing { return s.position_us }
+    let end = if duration(s) > 0 { duration(s) } else { LIMIT }
+    let advance = elapsed_ns.to_f64() / 1000.0 * s.rate
+    if advance >= (end - s.position_us).to_f64() { return end }
+    s.position_us + advance.to_i64()
+}
+
+/// Publish an authoritative snapshot. Mark discontinuous jumps with seeked.
+pub fn Controls.publish(mut c: Controls, s: State, seeked: bool = false)
+    needs { Native, std.sys.Net, std.sys.Clock, std.sys.Poll }
+    fails { Error, bus.Error, std.sys.IoError } {
+    s.validate()?
+    let now = std.sys.Clock.now()
+    if std.os.target() is .Linux {
+        if move c.linux.take() is .Some(m) {
+            defer restore(mut c.linux, move m)
+            publish_linux(mut m, c.state, s, seeked)?
+        }
+    } else { native_publish(c.handle, s)? }
+    if c.state != s { c.state = s.clone() }
+    c.at = now
+}
+
+/// Wait for a request or timeout. Zero services pending work without waiting for input.
+pub fn Controls.next(mut c: Controls, timeout_ms: u32) -> Option<Command>
+    needs { Native, std.sys.Net, std.sys.Clock, std.sys.Poll }
+    fails { Error, bus.Error, std.sys.IoError } {
+    if std.os.target() is .Linux {
+        if move c.linux.take() is .Some(m) {
+            defer restore(mut c.linux, move m)
+            return receive(mut m, c.cfg, c.state, c.at, timeout_ms)?
+        }
+        fail Error.Unavailable
+    }
+    native_next(c.handle, c.state, timeout_ms)?
+}
+
+priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32) -> Option<Command>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
+    let until = bus.timeout_ms(ms.to_u64())
+    for _ in 0..64 {
+        let msg = if ms == 0 {
+            match move m.conn.try_receive()? {
+                .Ready(x) => move x, .Progress => continue, .Pending => return .None,
+            }
+        } else {
+            m.conn.receive(until) catch { bus.Error.Timeout => return .None, _ => ? }
+        }
+        if msg.kind() != bus.Kind.Call { continue }
+        let pos = position(s, std.sys.Clock.now() - at)
+        let Answer { response, command } = route(mut m.obj, cfg, s, msg, pos)?
+        m.conn.respond(msg, move response, bus.timeout_ms(1000))?
+        if command is .Some(_) { return move command }
+    }
+    .None
+}
+
+priv fn change(mut m: Mpris, iface: str, name: str, move value: bus.Value, until: u64)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
+    let signal = m.obj.update(iface, name, move value)?
+    let _ = m.conn.send(move signal, until)?
+}
+
+priv fn publish_linux(mut m: Mpris, old: State, s: State, seeked: bool)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
+    let until = bus.timeout_ms(1000)
+    let a = s.actions
+    let b = old.actions
+    if s.track != old.track { change(mut m, PLAYER, "Metadata", metadata(s), until)? }
+    if s.playback != old.playback { change(mut m, PLAYER, "PlaybackStatus", .Text(status(s.playback)), until)? }
+    if s.rate != old.rate { change(mut m, PLAYER, "Rate", .Double(s.rate), until)? }
+    if s.shuffle != old.shuffle { change(mut m, PLAYER, "Shuffle", .Bool(s.shuffle), until)? }
+    if s.repeat != old.repeat { change(mut m, PLAYER, "LoopStatus", .Text(loop_name(s.repeat)), until)? }
+    if s.volume != old.volume { change(mut m, PLAYER, "Volume", .Double(s.volume), until)? }
+    if a.play != b.play { change(mut m, PLAYER, "CanPlay", .Bool(a.play), until)? }
+    if a.pause != b.pause { change(mut m, PLAYER, "CanPause", .Bool(a.pause), until)? }
+    if a.next != b.next { change(mut m, PLAYER, "CanGoNext", .Bool(a.next), until)? }
+    if a.previous != b.previous { change(mut m, PLAYER, "CanGoPrevious", .Bool(a.previous), until)? }
+    if a.seek != b.seek { change(mut m, PLAYER, "CanSeek", .Bool(a.seek), until)? }
+    if a.min_rate != b.min_rate { change(mut m, PLAYER, "MinimumRate", .Double(a.min_rate), until)? }
+    if a.max_rate != b.max_rate { change(mut m, PLAYER, "MaximumRate", .Double(a.max_rate), until)? }
+    if a.quit != b.quit { change(mut m, ROOT, "CanQuit", .Bool(a.quit), until)? }
+    if a.raise != b.raise { change(mut m, ROOT, "CanRaise", .Bool(a.raise), until)? }
+    if seeked {
+        let signal = m.obj.emit(PLAYER, "Seeked", [.I64(s.position_us)])?
+        let _ = m.conn.send(move signal, until)?
+    }
+}
+
+priv fn restore(mut slot: Option<Mpris>, move m: Mpris) needs { std.sys.Net, std.sys.Poll } {
+    let old = std.mem.replace(mut slot, Option<Mpris>.Some(move m))
+    if move old is .Some(previous) {
+        let Mpris { conn, .. } = move previous
+        bus.Connection.close(move conn)
+    }
+}

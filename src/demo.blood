@@ -1,0 +1,72 @@
+/// A silent, two-track player. Replace apply with calls to your engine.
+namespace media.demo
+
+priv const LENGTH: i64 = 180000000
+
+priv fn track(id: u64) -> media.Track {
+    media.Track { id, title: if id == 1 { "First Light" } else { "After Dark" },
+        artist: "Blood", album: "Demo", duration_us: LENGTH }
+}
+
+priv fn shift(mut s: media.State, delta: i64) {
+    if delta < -s.position_us { s.position_us = 0 }
+    else if delta > LENGTH - s.position_us { s.position_us = LENGTH }
+    else { s.position_us += delta }
+}
+
+priv fn apply(mut s: media.State, cmd: media.Command) -> bool {
+    match cmd {
+        .Play => s.playback = .Playing,
+        .Pause => s.playback = .Paused,
+        .Toggle => s.playback = if s.playback == .Playing { .Paused } else { .Playing },
+        .Stop => { s.playback = .Stopped; s.position_us = 0 },
+        .Next | .Previous => {
+            let id = if s.track is .Some(t) && t.id == 1 { 2u64 } else { 1u64 }
+            s.track = .Some(track(id))
+            s.position_us = 0
+        },
+        .Seek(x) => shift(mut s, x),
+        .Position(x) => s.position_us = x,
+        .Rate(x) => s.rate = x,
+        .Volume(x) => s.volume = x,
+        .Shuffle(x) => s.shuffle = x,
+        .Loop(x) => s.repeat = x,
+        _ => {},
+    }
+    cmd is .Seek(_) | .Position(_)
+}
+
+pub fn main() fails { media.Error, bus.Error, std.sys.IoError } {
+    provide { std.sys.Host, std.os.Libc, media.Native } {
+        let s = media.State {
+            track: .Some(track(1)),
+            actions: media.Actions { quit: true, seek: true, next: true, previous: true,
+                volume: true, shuffle: true, repeat: true, min_rate: 0.5, max_rate: 2.0 }
+        }
+        let id = std.sys.Env.var_non_empty("MEDIA_ID") ?? "blood_demo"
+        let c = media.open(media.Config { id, identity: "Blood Demo" }, s)?
+        defer media.Controls.close(move c)
+        if std.sys.Env.var_non_empty("MEDIA_SMOKE") is .Some(_) {
+            s.playback = .Playing
+            c.publish(s)?
+            let _ = c.next(50)?
+            return
+        }
+        let at = std.sys.Clock.now()
+        loop {
+            let cmd = c.next(30000)?
+            let now = std.sys.Clock.now()
+            if s.playback == .Playing {
+                shift(mut s, ((now - at).to_f64() / 1000.0 * s.rate).to_i64())
+                if s.position_us == LENGTH { s.playback = .Paused }
+            }
+            at = now
+            if cmd is .Some(.Quit) { break }
+            let jumped = if cmd is .Some(request) {
+                std.sys.Stdio.eprintln("$request")
+                apply(mut s, request)
+            } else { false }
+            c.publish(s, jumped)?
+        }
+    }
+}

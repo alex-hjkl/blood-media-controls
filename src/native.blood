@@ -1,0 +1,9 @@
+namespace media
+
+@target(os: "windows", os: "macos")
+pub extern service Native {
+    priv fn create(window: u64) -> u64 = "bmc_create"
+    priv fn destroy(handle: u64) = "bmc_destroy"
+}
+priv fn native_publish(h: u64, s: State) needs { Native } fails { Error } { fail Error.Unavailable }
+priv fn native_next(h: u64, s: State, ms: u32) -> Option<Command> needs { Native } fails { Error } { fail Error.Unavailable }
