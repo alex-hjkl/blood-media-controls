@@ -7,8 +7,13 @@ import argparse
 import re
 import tempfile
 
+programs = {"demo": "app.demo.main", "minimal": "app.main"}
+if sys.platform == "linux":
+    programs["reactor"] = "app.reactor.main"
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--bus", type=Path, help="build against a local blood-bus checkout")
+parser.add_argument("--only", choices=programs, help="build a single example")
 parser.add_argument("--release", action="store_true")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
@@ -36,9 +41,8 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["blood", "--frozen", *args], cwd=work, check=True)
     blood("check")
     blood("lint")
-    programs = [("app.demo.main", "demo"), ("app.main", "minimal")]
-    if sys.platform == "linux":
-        programs.append(("app.reactor.main", "reactor"))
-    for entry, name in programs:
+    for name, entry in programs.items():
+        if args.only and args.only != name:
+            continue
         binary = name + (".exe" if sys.platform == "win32" else "")
         blood("build", "--release" if args.release else "--dev", entry, "-o", str(out / binary))
