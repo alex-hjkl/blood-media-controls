@@ -22,16 +22,22 @@ priv fn validate_config(cfg: Config) fails { Error } {
 /// Acquire a system session. Close on the same thread, including on failure paths.
 pub fn open(move cfg: Config, s: State = State {}) -> Controls
     needs { Native, std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Poll }
-    fails { Error, bus.Error, std.sys.IoError } {
+    fails { Error, std.sys.IoError } {
     validate_config(cfg)?
     s.validate()?
     let at = std.sys.Clock.now()
     if std.os.target() is .Linux {
-        let obj = object(cfg, s)?
+        let obj = object(cfg, s) catch { e => fail Error.Bus(move e) }
         let until = bus.timeout_ms(5000)
-        let conn = bus.session(until)?
+        let conn = bus.session(until) catch {
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+            e => fail Error.Bus(move e),
+        }
         errdefer bus.Connection.close(move conn)
-        conn.claim("$ROOT.${cfg.id}", until)?
+        conn.claim("$ROOT.${cfg.id}", until) catch {
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+            e => fail Error.Bus(move e),
+        }
         return Controls { cfg, state: s.clone(), at, linux: .Some(Mpris { conn, obj }), handle: 0 }
     }
     let handle = Native.create(cfg.window)
@@ -43,7 +49,10 @@ pub fn open(move cfg: Config, s: State = State {}) -> Controls
 
 pub fn Controls.close(move c: Controls) needs { Native, std.sys.Net, std.sys.Poll } {
     let Controls { linux, handle, .. } = move c
-    if move linux is .Some(m) { let Mpris { conn, .. } = move m; bus.Connection.close(move conn) }
+    if move linux is .Some(m) {
+        let Mpris { conn, .. } = move m
+        bus.Connection.close(move conn)
+    }
     if !(std.os.target() is .Linux) { Native.destroy(handle) }
 }
 
@@ -58,13 +67,16 @@ priv fn position(s: State, elapsed_ns: u64) -> i64 {
 /// Publish an authoritative snapshot. Mark discontinuous jumps with seeked.
 pub fn Controls.publish(mut c: Controls, s: State, seeked: bool = false)
     needs { Native, std.sys.Net, std.sys.Clock, std.sys.Poll }
-    fails { Error, bus.Error, std.sys.IoError } {
+    fails { Error, std.sys.IoError } {
     s.validate()?
     let now = std.sys.Clock.now()
     if std.os.target() is .Linux {
         if move c.linux.take() is .Some(m) {
             defer restore(mut c.linux, move m)
-            publish_linux(mut m, c.state, s, seeked)?
+            publish_linux(mut m, c.state, s, seeked) catch {
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+                e => fail Error.Bus(move e),
+            }
         }
     } else { native_publish(c.handle, s)? }
     if c.state != s { c.state = s.clone() }
@@ -74,11 +86,14 @@ pub fn Controls.publish(mut c: Controls, s: State, seeked: bool = false)
 /// Wait for a request or timeout. Zero services pending work without waiting for input.
 pub fn Controls.next(mut c: Controls, timeout_ms: u32) -> Option<Command>
     needs { Native, std.sys.Net, std.sys.Clock, std.sys.Poll }
-    fails { Error, bus.Error, std.sys.IoError } {
+    fails { Error, std.sys.IoError } {
     if std.os.target() is .Linux {
         if move c.linux.take() is .Some(m) {
             defer restore(mut c.linux, move m)
-            return receive(mut m, c.cfg, c.state, c.at, timeout_ms)?
+            return receive(mut m, c.cfg, c.state, c.at, timeout_ms) catch {
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+                e => fail Error.Bus(move e),
+            }
         }
         fail Error.Unavailable
     }

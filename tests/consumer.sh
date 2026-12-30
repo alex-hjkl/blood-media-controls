@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/library" "$tmp/app"
+cp -R src native package.blood package.lock "$tmp/library"
+(
+    cd "$tmp/library"
+    git init -q
+    git add .
+    git -c user.name=Test -c user.email=test@example.invalid commit -qm snapshot
+    git tag v0.1.0
+)
+cp examples/minimal.blood "$tmp/app/main.blood"
+cd "$tmp/app"
+cat >package.blood <<MANIFEST
+Package {
+    name: "app"
+    toolchain: "0.0.28"
+    caps: [.Net, .Clock, .Env, .Fs, .Random, .Stdio]
+    ffi: Ffi {}
+    deps: [Dep {
+        name: "media"
+        source: .Git { url: "file://$tmp/library", tag: "v0.1.0" }
+        caps: [.Net, .Clock, .Env, .Fs, .Random]
+        allow_ffi: true
+    }]
+    grants: [Grant {
+        via: ["media", "bus"]
+        source: .Git { url: "https://github.com/alex-hjkl/blood-bus.git" }
+        caps: [.Net, .Clock, .Env, .Fs, .Random]
+        allow_ffi: true
+    }]
+}
+MANIFEST
+blood pkg lock
+blood --frozen check
+blood --frozen build --dev app.main -o client
+if [[ $(uname) == Linux ]]; then dbus-run-session -- ./client; else ./client; fi
+sed '/defer media.Controls.close/d' main.blood >leak
+mv leak main.blood
+if blood --frozen check >log 2>&1; then exit 1; fi
+grep -q linear_not_consumed log || { cat log; exit 1; }

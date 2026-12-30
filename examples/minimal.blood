@@ -1,0 +1,23 @@
+namespace app
+
+pub fn main() fails { media.Error, std.sys.IoError } {
+    provide { std.sys.Host, std.os.Libc, media.Native } {
+        let state = media.State {
+            track: .Some(media.Track { id: 1, title: "Signal", artist: "Blood" }),
+            playback: .Paused
+        }
+        let controls = media.open(media.Config { id: "signal", identity: "Signal" }, state)?
+        defer media.Controls.close(move controls)
+        loop {
+            let cmd = controls.next(10000)?
+            match cmd {
+                .Some(.Play) => state.playback = .Playing,
+                .Some(.Pause) => state.playback = .Paused,
+                .Some(.Toggle) => state.playback = if state.playback == .Playing { .Paused } else { .Playing },
+                .Some(.Stop) | .None => break,
+                _ => continue,
+            }
+            controls.publish(state)?
+        }
+    }
+}

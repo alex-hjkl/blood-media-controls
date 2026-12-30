@@ -3,19 +3,17 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.28"
     src: "src"
-    caps: [.Net, .Clock, .Env, .Fs, .Random, .Stdio]
+    caps: [.Net, .Clock, .Env, .Fs, .Random]
     ffi: Ffi {
         symbols: ["bmc_create", "bmc_destroy", "bmc_publish", "bmc_next"]
         windows: Link {
-            c_sources: ["native/windows.cpp"]
-            c_flags: ["-std=c++17"]
-            libs: ["windowsapp", "ole32", "user32", "runtimeobject"]
+            c_sources: ["native/windows.c"]
+            libs: ["uuid", "windowsapp", "ole32", "user32", "runtimeobject"]
         }
         macos: Link {
-            c_sources: ["native/apple.mm"]
-            c_flags: ["-std=c++17", "-fobjc-arc"]
+            c_sources: ["native/apple.m"]
+            c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "MediaPlayer", "Foundation", "CoreFoundation"]
-            libs: ["c++"]
         }
     }
     deps: [Dep { name: "bus", source: .Git { url: "https://github.com/alex-hjkl/blood-bus.git", tag: "v0.6.0" }, caps: [.Clock, .Env, .Fs, .Net, .Random], allow_ffi: true }]

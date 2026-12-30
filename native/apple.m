@@ -1,29 +1,43 @@
 #import <AppKit/AppKit.h>
 #import <MediaPlayer/MediaPlayer.h>
-#include "bridge.hpp"
+#include "bridge.h"
 
 static bool active; // Main thread only. MediaPlayer exposes process-wide centers.
 
-// A signalled source also covers a callback racing the transition into RunInMode.
-struct Wake {
+// A signalled source covers a callback racing the transition into RunInMode.
+static void wake(void *context) { (void)context; }
+
+@interface BMCInbox : NSObject {
+@public
+    Inbox queue;
     CFRunLoopSourceRef source;
-    Wake() {
-        CFRunLoopSourceContext context{};
-        context.perform = [](void *) {};
-        source = CFRunLoopSourceCreate(nullptr, 0, &context);
+}
+@end
+
+@implementation BMCInbox
+- (instancetype)init {
+    if ((self = [super init])) {
+        CFRunLoopSourceContext context = {0};
+        context.perform = wake;
+        source = CFRunLoopSourceCreate(NULL, 0, &context);
         CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
     }
-    ~Wake() { CFRelease(source); }
-};
+    return self;
+}
+- (void)dealloc { CFRelease(source); }
+@end
 
-struct Session {
-    std::shared_ptr<Wake> wake = std::make_shared<Wake>();
-    std::shared_ptr<Inbox> inbox = std::make_shared<Inbox>();
+@interface BMCSession : NSObject {
+@public
+    BMCInbox *inbox;
     NSArray<MPRemoteCommand *> *commands;
-    NSMutableArray *tokens = [NSMutableArray array];
+    NSMutableArray *tokens;
     NSString *artURL;
     MPMediaItemArtwork *artwork;
-};
+}
+@end
+@implementation BMCSession
+@end
 
 static double argument(Key key, MPRemoteCommandEvent *event) {
     switch (key) {
@@ -34,19 +48,22 @@ static double argument(Key key, MPRemoteCommandEvent *event) {
         case Rate: return [(MPChangePlaybackRateCommandEvent *)event playbackRate];
         case Shuffle: return [(MPChangeShuffleModeCommandEvent *)event shuffleType] != MPShuffleTypeOff;
         case Repeat: {
-            auto mode = [(MPChangeRepeatModeCommandEvent *)event repeatType];
+            MPRepeatType mode = [(MPChangeRepeatModeCommandEvent *)event repeatType];
             return mode == MPRepeatTypeOne ? 1 : mode == MPRepeatTypeAll ? 2 : 0;
         }
         default: return 0;
     }
 }
 
-uintptr_t bmc_create(uint64_t) {
+uintptr_t bmc_create(uint64_t window) {
     @autoreleasepool {
+        (void)window;
         if (![NSThread isMainThread] || active) return 0;
-        auto center = MPRemoteCommandCenter.sharedCommandCenter;
+        MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
         if (!center) return 0;
-        auto s = new Session();
+        BMCSession *s = [BMCSession new];
+        s->tokens = [NSMutableArray array];
+        s->inbox = [BMCInbox new];
         active = true;
         s->commands = @[center.playCommand, center.pauseCommand, center.togglePlayPauseCommand,
             center.stopCommand, center.nextTrackCommand, center.previousTrackCommand,
@@ -56,38 +73,38 @@ uintptr_t bmc_create(uint64_t) {
             center.dislikeCommand, center.bookmarkCommand];
         center.skipForwardCommand.preferredIntervals = @[@15];
         center.skipBackwardCommand.preferredIntervals = @[@15];
-        auto inbox = s->inbox;
-        auto wake = s->wake;
+        BMCInbox *inbox = s->inbox;
         unsigned index = 0;
         for (MPRemoteCommand *command in s->commands) {
-            Key key = static_cast<Key>(++index);
+            Key key = (Key)++index;
             command.enabled = NO;
             id token = [command addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
-                if (!inbox->push(key, argument(key, event))) return MPRemoteCommandHandlerStatusCommandFailed;
-                CFRunLoopSourceSignal(wake->source);
+                @synchronized (inbox) {
+                    if (!push(&inbox->queue, key, argument(key, event))) return MPRemoteCommandHandlerStatusCommandFailed;
+                }
+                CFRunLoopSourceSignal(inbox->source);
                 CFRunLoopWakeUp(CFRunLoopGetMain());
                 return MPRemoteCommandHandlerStatusSuccess;
             }];
             [s->tokens addObject:token];
         }
-        return reinterpret_cast<uintptr_t>(s);
+        return (uintptr_t)CFBridgingRetain(s);
     }
 }
 
 void bmc_destroy(uintptr_t handle) {
     @autoreleasepool {
-        auto s = reinterpret_cast<Session *>(handle);
-        s->inbox->close();
-        CFRunLoopSourceInvalidate(s->wake->source);
+        BMCSession *s = CFBridgingRelease((void *)handle);
+        @synchronized (s->inbox) { s->inbox->queue.closed = true; }
+        CFRunLoopSourceInvalidate(s->inbox->source);
         NSUInteger index = 0;
         for (MPRemoteCommand *command in s->commands) {
             [command removeTarget:s->tokens[index++]];
             command.enabled = NO;
         }
-        auto info = MPNowPlayingInfoCenter.defaultCenter;
+        MPNowPlayingInfoCenter *info = MPNowPlayingInfoCenter.defaultCenter;
         info.playbackState = MPNowPlayingPlaybackStateStopped;
         info.nowPlayingInfo = nil;
-        delete s;
         active = false;
     }
 }
@@ -100,9 +117,9 @@ int bmc_publish(uintptr_t handle, const Snapshot *v,
                 const uint8_t *title, size_t nt, const uint8_t *artist, size_t na,
                 const uint8_t *album, size_t nb, const uint8_t *art, size_t nu) {
     @autoreleasepool {
-        auto s = reinterpret_cast<Session *>(handle);
-        auto info = MPNowPlayingInfoCenter.defaultCenter;
-        auto center = MPRemoteCommandCenter.sharedCommandCenter;
+        BMCSession *s = (__bridge BMCSession *)(void *)handle;
+        MPNowPlayingInfoCenter *info = MPNowPlayingInfoCenter.defaultCenter;
+        MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
         NSString *url = text(art, nu);
         if (![s->artURL isEqual:url]) {
             s->artURL = url;
@@ -112,13 +129,13 @@ int bmc_publish(uintptr_t handle, const Snapshot *v,
                 NSImage *image = [[NSImage alloc] initWithContentsOfURL:file];
                 if (image && image.size.width > 0 && image.size.height > 0) {
                     s->artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size
-                        requestHandler:^NSImage *(CGSize){ return image; }];
+                        requestHandler:^NSImage *(CGSize size){ (void)size; return image; }];
                 }
             }
         }
-        s->inbox->update(*v);
+        @synchronized (s->inbox) { update(&s->inbox->queue, v); }
         unsigned index = 0;
-        for (MPRemoteCommand *command in s->commands) command.enabled = v->allows(++index);
+        for (MPRemoteCommand *command in s->commands) command.enabled = allows(v, ++index);
         center.changeRepeatModeCommand.currentRepeatType = v->repeat == 1 ? MPRepeatTypeOne :
             v->repeat == 2 ? MPRepeatTypeAll : MPRepeatTypeOff;
         center.changeShuffleModeCommand.currentShuffleType = v->shuffle ? MPShuffleTypeItems : MPShuffleTypeOff;
@@ -147,11 +164,12 @@ int bmc_publish(uintptr_t handle, const Snapshot *v,
 }
 
 int bmc_next(uintptr_t handle, uint32_t ms, double *value) {
-    auto s = reinterpret_cast<Session *>(handle);
-    auto end = NSProcessInfo.processInfo.systemUptime + ms / 1000.0;
+    BMCSession *s = (__bridge BMCSession *)(void *)handle;
+    double end = NSProcessInfo.processInfo.systemUptime + ms / 1000.0;
     for (;;) {
         @autoreleasepool {
-            int key = s->inbox->pop(value);
+            int key;
+            @synchronized (s->inbox) { key = pop(&s->inbox->queue, value); }
             double left = end - NSProcessInfo.processInfo.systemUptime;
             if (key || left <= 0) return key;
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, left, true);

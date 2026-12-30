@@ -71,8 +71,8 @@ pub struct State {
     actions: Actions = Actions {}
 }
 
-@derive(Copy, Eq, Show)
-pub enum Error { InvalidState, InvalidConfig, Unavailable, Overflow, Native(i32) }
+@derive(Eq, Show)
+pub enum Error { Bus(bus.Error), InvalidState, InvalidConfig, Unavailable, Overflow, Native(i32) }
 
 // Keep microseconds exactly representable in a double and safe in WinRT ticks.
 priv const LIMIT: i64 = 9007199254740991

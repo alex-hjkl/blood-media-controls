@@ -1,0 +1,6 @@
+Package {
+    name: "app"
+    caps: [.Net, .Clock, .Env, .Fs, .Random, .Stdio]
+    ffi: Ffi {}
+    deps: [Dep { name: "media", caps: [.Net, .Clock, .Env, .Fs, .Random], allow_ffi: true }]
+}

@@ -1,5 +1,5 @@
 /// A silent, two-track player. Replace apply with calls to your engine.
-namespace media.demo
+namespace app.demo
 
 priv const LENGTH: i64 = 180000000
 
@@ -36,7 +36,7 @@ priv fn apply(mut s: media.State, cmd: media.Command) -> bool {
     cmd is .Seek(_) | .Position(_)
 }
 
-pub fn main() fails { media.Error, bus.Error, std.sys.IoError } {
+pub fn main() fails { media.Error, std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, media.Native } {
         let s = media.State {
             track: .Some(track(1)),
