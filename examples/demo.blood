@@ -38,7 +38,7 @@ priv fn apply(mut s: media.State, cmd: media.Command) -> bool {
 }
 
 pub fn main() fails { media.Error, std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc, media.Native } {
+    provide { media.Host, std.sys.SystemStdio } {
         let s = media.State {
             track: .Some(track(1)),
             actions: media.Actions { quit: true, seek: true, next: true, previous: false,

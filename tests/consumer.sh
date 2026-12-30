@@ -16,9 +16,9 @@ cd "$tmp/app"
 cat >package.blood <<MANIFEST
 Package {
     name: "app"
-    toolchain: "0.0.28"
-    caps: [.Net, .Clock, .Env, .Fs, .Random, .Stdio]
     ffi: Ffi {}
+    toolchain: "0.0.28"
+    caps: [.Net, .Clock, .Env, .Fs, .Random]
     deps: [Dep {
         name: "media"
         source: .Git { url: "file://$tmp/library", tag: "v0.1.0" }
@@ -37,7 +37,13 @@ blood pkg lock
 blood --frozen check
 blood --frozen build --dev app.main -o client
 if [[ $(uname) == Linux ]]; then dbus-run-session -- ./client; else ./client; fi
+cp main.blood leak-source
 sed '/defer media.Controls.close/d' main.blood >leak
 mv leak main.blood
 if blood --frozen check >log 2>&1; then exit 1; fi
 grep -q linear_not_consumed log || { cat log; exit 1; }
+cp leak-source main.blood
+sed 's/defer media.Controls.close(move controls)/media.Controls.close(move controls)/' main.blood >reuse
+mv reuse main.blood
+if blood --frozen check >log 2>&1; then exit 1; fi
+grep -Eq 'use_after_move' log || { cat log; exit 1; }

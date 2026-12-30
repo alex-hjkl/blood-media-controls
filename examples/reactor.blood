@@ -2,7 +2,7 @@
 namespace app.reactor
 
 pub fn main() fails { media.Error, std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc, media.Native } {
+    provide { media.Host } {
         let c = media.open(media.Config { id: "reactor", identity: "Reactor" })?
         defer media.Controls.close(move c)
         let poller = std.sys.Poll.open()?

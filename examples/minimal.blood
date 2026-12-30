@@ -1,7 +1,7 @@
 namespace app
 
 pub fn main() fails { media.Error, std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc, media.Native } {
+    provide { media.Host } {
         let state = media.State {
             track: .Some(media.Track { id: 1, title: "Signal", artist: "Blood" }),
             playback: .Paused
