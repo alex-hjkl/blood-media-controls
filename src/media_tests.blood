@@ -30,3 +30,25 @@ test "nonfinite values cannot pass validation" (seed: u64, mut t: std.Tape) {
     assert ((try s.validate()) is .Ok(_)) == (v.is_finite() && v >= 0.0)
     assert allowed(s, .Volume(v)) == (v.is_finite() && v >= 0.0)
 }
+
+test "native event conversion and mask" {
+    let s = State { track: .Some(Track { id: 5, title: "" }),
+        actions: Actions { seek: true, repeat: true, scan: true, max_rate: 2.0 } }
+    let snap = snapshot(s)
+    assert snap.id == 5 && snap.enabled & (1u32 << 9) != 0
+    assert decode(s, 8, 15000000.0)? is .Some(.Seek(-15000000))
+    assert decode(s, 10, 0.0)? is .Some(.Rewind(false))
+    assert decode(s, 13, 2.0)? is .Some(.Loop(.All))
+    assert decode(s, 14, 2.5)? is .None
+    assert decode(s, 5, 0.0)? is .None
+    assert (try decode(s, -1, 0.0)) is .Err(.Overflow)
+}
+
+test "playback clock is bounded" {
+    let s = State { track: .Some(Track { id: 1, title: "", duration_us: 100 }),
+        actions: Actions { max_rate: 2.0 }, rate: 2.0, position_us: 10 }
+    assert position(s, 1000) == 10
+    s.playback = .Playing
+    assert position(s, 1000) == 12
+    assert position(s, std.u64.MAX) == 100
+}

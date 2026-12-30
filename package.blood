@@ -4,6 +4,14 @@ Package {
     toolchain: "0.0.28"
     src: "src"
     caps: [.Net, .Clock, .Env, .Fs, .Random, .Stdio]
-    ffi: Ffi { symbols: ["bmc_create", "bmc_destroy", "bmc_publish", "bmc_next"] }
+    ffi: Ffi {
+        symbols: ["bmc_create", "bmc_destroy", "bmc_publish", "bmc_next"]
+        macos: Link {
+            c_sources: ["native/apple.mm"]
+            c_flags: ["-std=c++17", "-fobjc-arc"]
+            frameworks: ["AppKit", "MediaPlayer", "Foundation", "CoreFoundation"]
+            libs: ["c++"]
+        }
+    }
     deps: [Dep { name: "bus", source: .Git { url: "https://github.com/alex-hjkl/blood-bus.git", tag: "v0.6.0" }, caps: [.Clock, .Env, .Fs, .Net, .Random], allow_ffi: true }]
 }
