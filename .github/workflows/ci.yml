@@ -1,5 +1,10 @@
 name: Media controls
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -18,7 +23,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-18 lld-18 libclang-rt-18-dev dbus-daemon libglib2.0-bin playerctl python3-dbus python3-gi
           echo BLOOD_CC=clang-18 >> "$GITHUB_ENV"
-      - run: bash tests/ci.sh
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+      - run: just release-check
   windows:
     runs-on: windows-2025
     timeout-minutes: 30
@@ -44,3 +50,17 @@ jobs:
       - run: ./build/demo.exe
         env:
           MEDIA_SMOKE: '1'
+
+  release:
+    name: Draft a release
+    needs: [unix, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"

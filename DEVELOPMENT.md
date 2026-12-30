@@ -49,3 +49,13 @@ On macOS native tests briefly publish test metadata. No audio devices or
 physical keys are needed. [CI](.github/workflows/ci.yml) contains the Windows
 PowerShell build and smoke commands. [Safety checks](tests/safety.sh) run
 release, ASan, UBSan, TSan, both guard layouts, VM fuzzing and native seeds.
+
+## Releases
+
+Run `just setup` to fetch dependencies and check the toolchain. Use
+`just bump X.Y.Z` to update the manifest and README together. Review and
+commit the changes, then run `just release-check` on macOS and Linux.
+
+From a clean main branch, `just release` pushes main and the version tag
+atomically. GitHub Actions creates a draft after all platform jobs pass.
+Review the release notes and publish the draft on GitHub.
