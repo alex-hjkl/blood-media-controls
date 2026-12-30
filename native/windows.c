@@ -271,46 +271,56 @@ int bmc_publish(uintptr_t h, const Snapshot *v,
     MEDIA(ISystemMediaTransportControlsDisplayUpdater) *d = NULL;
     MEDIA(IMusicDisplayProperties) *music = NULL;
     MEDIA(IMusicDisplayProperties2) *extra = NULL;
-#define ENABLE(key) CHECK(c->lpVtbl->put_Is##key##Enabled(c, allows(v, key)))
-    ENABLE(Play);
-    ENABLE(Pause);
-    ENABLE(Stop);
-    ENABLE(Next);
-    ENABLE(Previous);
-    ENABLE(FastForward);
-    ENABLE(Rewind);
-    ENABLE(Record);
-    ENABLE(ChannelUp);
-    ENABLE(ChannelDown);
-#undef ENABLE
-    CHECK(e->lpVtbl->put_AutoRepeatMode(e, v->repeat));
-    CHECK(e->lpVtbl->put_ShuffleEnabled(e, (boolean)v->shuffle));
-    CHECK(e->lpVtbl->put_PlaybackRate(e, v->rate));
-    CHECK(c->lpVtbl->get_DisplayUpdater(c, &d));
-    CHECK(d->lpVtbl->ClearAll(d));
-    if (v->present) {
-        CHECK(text(title, nt, &title_s));
-        CHECK(text(artist, na, &artist_s));
-        CHECK(text(album, nb, &album_s));
-        CHECK(d->lpVtbl->put_Type(d, MediaPlaybackType_Music));
-        CHECK(d->lpVtbl->get_MusicProperties(d, &music));
-        CHECK(music->lpVtbl->put_Title(music, title_s));
-        CHECK(music->lpVtbl->put_Artist(music, artist_s));
-        CHECK(music->lpVtbl->QueryInterface(music, &id_IMusicDisplayProperties2, (void **)&extra));
-        CHECK(extra->lpVtbl->put_AlbumTitle(extra, album_s));
-        if (nu) {
-            CHECK(text(art, nu, &art_s));
-            CHECK(artwork(d, art_s));
-        }
+    const Snapshot old = s->events->queue.current;
+    if (!old.rate || old.enabled != v->enabled) {
+    #define ENABLE(key) CHECK(c->lpVtbl->put_Is##key##Enabled(c, allows(v, key)))
+        ENABLE(Play);
+        ENABLE(Pause);
+        ENABLE(Stop);
+        ENABLE(Next);
+        ENABLE(Previous);
+        ENABLE(FastForward);
+        ENABLE(Rewind);
+        ENABLE(Record);
+        ENABLE(ChannelUp);
+        ENABLE(ChannelDown);
+    #undef ENABLE
     }
-    CHECK(d->lpVtbl->Update(d));
-    CHECK(timeline(e, v));
-    CHECK(c->lpVtbl->put_PlaybackStatus(c, v->playback == 2 ? MediaPlaybackStatus_Playing :
+    if (!old.rate || old.repeat != v->repeat)
+        CHECK(e->lpVtbl->put_AutoRepeatMode(e, v->repeat));
+    if (!old.rate || old.shuffle != v->shuffle)
+        CHECK(e->lpVtbl->put_ShuffleEnabled(e, (boolean)v->shuffle));
+    if (old.rate != v->rate) CHECK(e->lpVtbl->put_PlaybackRate(e, v->rate));
+    if (v->metadata_changed) {
+        CHECK(c->lpVtbl->get_DisplayUpdater(c, &d));
+        CHECK(d->lpVtbl->ClearAll(d));
+        if (v->present) {
+            CHECK(text(title, nt, &title_s));
+            CHECK(text(artist, na, &artist_s));
+            CHECK(text(album, nb, &album_s));
+            CHECK(d->lpVtbl->put_Type(d, MediaPlaybackType_Music));
+            CHECK(d->lpVtbl->get_MusicProperties(d, &music));
+            CHECK(music->lpVtbl->put_Title(music, title_s));
+            CHECK(music->lpVtbl->put_Artist(music, artist_s));
+            CHECK(music->lpVtbl->QueryInterface(music, &id_IMusicDisplayProperties2, (void **)&extra));
+            CHECK(extra->lpVtbl->put_AlbumTitle(extra, album_s));
+            if (nu) {
+                CHECK(text(art, nu, &art_s));
+                CHECK(artwork(d, art_s));
+            }
+        }
+        CHECK(d->lpVtbl->Update(d));
+    }
+    if (v->metadata_changed || old.position != v->position || old.rate != v->rate ||
+        old.playback != v->playback || v->playback == 2 || allows(&old, Position) != allows(v, Position))
+        CHECK(timeline(e, v));
+    if (!old.rate || old.playback != v->playback)
+        CHECK(c->lpVtbl->put_PlaybackStatus(c, v->playback == 2 ? MediaPlaybackStatus_Playing :
           v->playback == 1 ? MediaPlaybackStatus_Paused : MediaPlaybackStatus_Stopped));
     AcquireSRWLockExclusive(&s->events->lock);
     update(&s->events->queue, v);
     ReleaseSRWLockExclusive(&s->events->lock);
-    CHECK(c->lpVtbl->put_IsEnabled(c, true));
+    if (!old.rate) CHECK(c->lpVtbl->put_IsEnabled(c, true));
 done:
     DROP(extra);
     DROP(music);

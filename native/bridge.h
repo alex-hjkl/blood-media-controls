@@ -3,20 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct {
-    uint64_t id;
-    int64_t duration, position;
-    double rate, low, high;
-    uint32_t enabled;
-    int32_t playback, repeat, shuffle, present;
-} Snapshot;
+#include "types.h"
 _Static_assert(sizeof(Snapshot) == 72 && offsetof(Snapshot, enabled) == 48, "Snapshot ABI");
-
-typedef enum {
-    Play = 1, Pause, Toggle, Stop, Next, Previous, Forward, Backward, Position,
-    Rewind, FastForward, Shuffle, Repeat, Rate, Like, Dislike, Bookmark, Record,
-    ChannelUp, ChannelDown
-} Key;
 
 static inline bool allows(const Snapshot *s, unsigned key) {
     return (s->enabled & (1u << key)) != 0;
@@ -33,9 +21,25 @@ typedef struct {
 } Inbox;
 
 static inline void update(Inbox *q, const Snapshot *s) {
-    if (s->id != q->current.id || s->present != q->current.present) {
-        q->head = q->count = 0;
-        q->overflow = false;
+    bool switched = s->id != q->current.id || s->present != q->current.present;
+    if (switched || s->enabled != q->current.enabled) {
+        unsigned kept = 0;
+        for (unsigned i = 0; i < q->count; ++i) {
+            Event e = q->events[(q->head + i) % CAPACITY];
+            if (!allows(s, e.key)) continue;
+            if (switched) {
+                switch (e.key) {
+                    case Position: case Forward: case Backward: case Like: case Dislike: case Bookmark:
+                        continue;
+                    case Rewind: case FastForward:
+                        if (e.value != 0) continue;
+                        break;
+                    default: break;
+                }
+            }
+            q->events[(q->head + kept++) % CAPACITY] = e;
+        }
+        q->count = kept;
     }
     q->current = *s;
 }

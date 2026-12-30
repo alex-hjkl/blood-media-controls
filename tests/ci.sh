@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export BLOOD_NO_VERDICT_CACHE=1
+python3 tools/bridge.py --check
 blood pkg fetch
 blood --frozen check
 blood --frozen lint

@@ -12,9 +12,11 @@ int main() {
         assert([bitmap.TIFFRepresentation writeToURL:url atomically:YES]);
         NSData *bytes = [url.absoluteString dataUsingEncoding:NSUTF8StringEncoding];
         for (int i = 0; i < 3; ++i) {
+            MPRemoteCommandCenter.sharedCommandCenter.pauseCommand.enabled = YES;
+            MPRemoteCommandCenter.sharedCommandCenter.playCommand.enabled = NO;
             uintptr_t h = bmc_create(0);
             assert(h && !bmc_create(0));
-            Snapshot s = {42, 60000000, 2000000, 1.5, 1, 2, 1u << Play, 2, 1, 1, 1};
+            Snapshot s = {42, 60000000, 2000000, 1.5, 1, 2, 1u << Play, 2, 1, 1, 1, 1};
             const uint8_t title[] = "Test";
             assert(!bmc_publish(h, &s, title, 4, NULL, 0, NULL, 0, bytes.bytes, bytes.length));
             MPNowPlayingInfoCenter *info = MPNowPlayingInfoCenter.defaultCenter;
@@ -32,13 +34,19 @@ int main() {
             });
             double value;
             assert(bmc_next(h, 500, &value) == Play);
+            s.metadata_changed = 0;
+            s.position = 3000000;
+            assert(!bmc_publish(h, &s, NULL, 0, NULL, 0, NULL, 0, NULL, 0));
+            assert([info.nowPlayingInfo[MPMediaItemPropertyTitle] isEqual:@"Test"]);
+            assert(info.nowPlayingInfo[MPMediaItemPropertyArtwork] == cover);
+            s.metadata_changed = 1;
             s.present = 0;
             s.playback = 0;
             assert(!bmc_publish(h, &s, NULL, 0, NULL, 0, NULL, 0, NULL, 0));
             assert(!info.nowPlayingInfo);
             bmc_destroy(h);
             assert(deliver(inbox, Play, nil) == MPRemoteCommandHandlerStatusCommandFailed);
-            assert(!info.nowPlayingInfo && !commands.playCommand.enabled);
+            assert(!info.nowPlayingInfo && !commands.playCommand.enabled && commands.pauseCommand.enabled);
         }
         assert([NSFileManager.defaultManager removeItemAtURL:url error:NULL]);
     }

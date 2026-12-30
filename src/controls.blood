@@ -90,7 +90,7 @@ pub fn Controls.publish(mut c: Controls, s: State, update: Update = .Normal)
                 e => fail Error.Bus(move e),
             }
         }
-    } else { native_publish(c.handle, s)? }
+    } else { native_publish(c.handle, s, c.state.track != s.track)? }
     // Do not clone artwork or metadata on position and transport updates.
     if c.state.track != s.track { c.state.track = s.track.clone() }
     c.state.actions = s.actions

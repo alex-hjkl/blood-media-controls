@@ -19,6 +19,16 @@ int main(void) {
     s.enabled = 0;
     update(&q, &s);
     assert(!pop(&q, &value));
+    s.enabled = (1u << Next) | (1u << Position) | (1u << Pause);
+    update(&q, &s);
+    assert(push(&q, Next, 0) && push(&q, Next, 0));
+    assert(pop(&q, &value) == Next);
+    assert(push(&q, Position, 5) && push(&q, Pause, 0));
+    ++s.id;
+    update(&q, &s);
+    assert(pop(&q, &value) == Next);
+    assert(pop(&q, &value) == Pause);
+    assert(!pop(&q, &value));
     q.closed = true;
-    assert(!push(&q, Position, 3));
+    assert(!push(&q, Next, 0));
 }

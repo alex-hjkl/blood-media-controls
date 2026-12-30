@@ -1,9 +1,17 @@
 namespace media
 
+// The C header is generated from these declarations by tools/bridge.py.
+@derive(Copy, std.Variants)
+priv enum Key {
+    Play, Pause, Toggle, Stop, Next, Previous, Forward, Backward, Position,
+    Rewind, FastForward, Shuffle, Repeat, Rate, Like, Dislike, Bookmark, Record,
+    ChannelUp, ChannelDown
+}
+
 @repr(C)
 priv struct Snapshot {
     id: u64, duration: i64, position: i64, rate: f64, low: f64, high: f64,
-    enabled: u32, playback: i32, repeat: i32, shuffle: i32, present: i32
+    enabled: u32, playback: i32, repeat: i32, shuffle: i32, present: i32, metadata_changed: i32
 }
 
 /// Provide at the application root. Only this package may call these operations.
@@ -15,13 +23,14 @@ pub extern service Native {
     priv fn next(handle: u64, ms: u32, mut value: f64) -> i32 = "bmc_next"
 }
 
-priv fn snapshot(s: State) -> Snapshot {
+priv fn snapshot(s: State, metadata_changed: bool = true) -> Snapshot {
     let a = s.actions
-    let flags: [bool; 21] = [false, a.play, a.pause, allowed(s, .Toggle), a.stop, a.next, a.previous,
-        a.seek, a.seek, a.seek, a.scan, a.scan, a.shuffle, a.repeat, a.min_rate != a.max_rate,
-        a.like, a.dislike, a.bookmark, a.record, a.channels, a.channels]
     let mask = 0u32
-    for i in 0..flags.len() { if flags[i] { mask |= 1u32 << i.to_u32() } }
+    for i in 0..std.Variants.count<Key>() {
+        if std.Variants.at<Key>(i) is .Some(key) && allowed(s, command(key, 1.0)) {
+            mask |= 1u32 << (i.to_u32() + 1)
+        }
+    }
     Snapshot {
         id: if s.track is .Some(t) { t.id } else { 0 },
         duration: duration(s), position: s.position_us, rate: s.rate,
@@ -29,31 +38,40 @@ priv fn snapshot(s: State) -> Snapshot {
         playback: match s.playback { .Stopped => 0, .Paused => 1, .Playing => 2 },
         repeat: match s.repeat { .Off => 0, .One => 1, .All => 2 },
         shuffle: if s.shuffle { 1 } else { 0 },
+        metadata_changed: if metadata_changed { 1 } else { 0 },
         present: if s.track is .Some(_) { 1 } else { 0 }
     }
 }
 
-priv fn native_publish(h: u64, s: State) needs { Native } fails { Error } {
-    let snap = snapshot(s)
-    let code = if s.track is .Some(t) {
+priv fn native_publish(h: u64, s: State, metadata_changed: bool = true) needs { Native } fails { Error } {
+    let snap = snapshot(s, metadata_changed)
+    let code = if metadata_changed && s.track is .Some(t) {
         Native.publish(h, snap, t.title, t.artist, t.album, t.artwork)
     } else { Native.publish(h, snap, "", "", "", "") }
     if code != 0 { fail Error.Native { operation: .Publish, code } }
 }
 
-priv fn decode(s: State, key: i32, x: f64) -> Option<Command> fails { Error } {
-    if !x.is_finite() || x.abs() > LIMIT.to_f64() { return .None }
-    let cmd: Command = match key {
-        0 => return .None, -1 => fail Error.Overflow,
-        1 => .Play, 2 => .Pause, 3 => .Toggle, 4 => .Stop, 5 => .Next, 6 => .Previous,
-        7 => .Seek(x.to_i64()), 8 => .Seek(-x.to_i64()), 9 => .Position(x.to_i64()),
-        10 => .Rewind(if x == 0.0 { .End } else { .Begin }),
-        11 => .FastForward(if x == 0.0 { .End } else { .Begin }), 12 => .Shuffle(x != 0.0),
-        13 => .Loop(if x == 0.0 { .Off } else if x == 1.0 { .One } else { .All }),
-        14 => .Rate(x), 15 => .Like, 16 => .Dislike, 17 => .Bookmark,
-        18 => .Record, 19 => .ChannelUp, 20 => .ChannelDown,
-        _ => fail Error.Native { operation: .Receive, code: key },
+priv fn command(key: Key, x: f64) -> Command {
+    match key {
+        .Play => .Play, .Pause => .Pause, .Toggle => .Toggle, .Stop => .Stop, .Next => .Next, .Previous => .Previous,
+        .Forward => .Seek(x.to_i64()), .Backward => .Seek(-x.to_i64()), .Position => .Position(x.to_i64()),
+        .Rewind => .Rewind(if x == 0.0 { .End } else { .Begin }),
+        .FastForward => .FastForward(if x == 0.0 { .End } else { .Begin }), .Shuffle => .Shuffle(x != 0.0),
+        .Repeat => .Loop(if x == 0.0 { .Off } else if x == 1.0 { .One } else { .All }),
+        .Rate => .Rate(x), .Like => .Like, .Dislike => .Dislike, .Bookmark => .Bookmark,
+        .Record => .Record, .ChannelUp => .ChannelUp, .ChannelDown => .ChannelDown,
     }
+}
+
+priv fn decode(s: State, code: i32, x: f64) -> Option<Command> fails { Error } {
+    if code == 0 { return .None }
+    if code == -1 { fail Error.Overflow }
+    if code < 0 { fail Error.Native { operation: .Receive, code } }
+    let .Some(key) = std.Variants.at<Key>((code - 1).to_u64()) else {
+        fail Error.Native { operation: .Receive, code }
+    }
+    if !x.is_finite() || x.abs() > LIMIT.to_f64() { return .None }
+    let cmd = command(key, x)
     if allowed(s, cmd) { return .Some(move cmd) }
     .None
 }

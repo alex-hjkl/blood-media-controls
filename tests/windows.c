@@ -8,7 +8,7 @@ int main(void) {
         Session *s = (Session *)h;
         assert(!bmc_create((uintptr_t)s->hwnd));
         Snapshot v = {.id = 1, .duration = 30000000, .position = 2000000,
-                      .rate = 1, .enabled = 1u << Play, .playback = 2, .present = 1};
+                      .rate = 1, .enabled = 1u << Play, .playback = 2, .present = 1, .metadata_changed = 1};
         const uint8_t title[] = "Signal";
         assert(!bmc_publish(h, &v, title, 6, NULL, 0, NULL, 0, NULL, 0));
         boolean enabled = false;

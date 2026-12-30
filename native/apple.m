@@ -30,8 +30,15 @@ static void wake(void *context) { (void)context; }
 @interface BMCSession : NSObject {
 @public
     BMCInbox *inbox;
-    NSArray<MPRemoteCommand *> *commands;
-    NSMutableArray *tokens;
+    NSDictionary<NSNumber *, MPRemoteCommand *> *commands;
+    NSMutableDictionary *savedEnabled;
+    NSArray *forward, *backward, *rates;
+    MPRepeatType repeat;
+    MPShuffleType shuffle;
+    NSDictionary *savedInfo;
+    MPNowPlayingPlaybackState savedState;
+    NSMutableDictionary *metadata;
+    NSMutableDictionary *tokens;
     NSString *artURL;
     MPMediaItemArtwork *artwork;
 }
@@ -72,26 +79,48 @@ uintptr_t bmc_create(uint64_t window) {
         MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
         if (!center) return 0;
         BMCSession *s = [BMCSession new];
-        s->tokens = [NSMutableArray array];
+        s->tokens = [NSMutableDictionary dictionary];
+        s->savedEnabled = [NSMutableDictionary dictionary];
         s->inbox = [BMCInbox new];
         active = true;
-        s->commands = @[center.playCommand, center.pauseCommand, center.togglePlayPauseCommand,
-            center.stopCommand, center.nextTrackCommand, center.previousTrackCommand,
-            center.skipForwardCommand, center.skipBackwardCommand, center.changePlaybackPositionCommand,
-            center.seekBackwardCommand, center.seekForwardCommand, center.changeShuffleModeCommand,
-            center.changeRepeatModeCommand, center.changePlaybackRateCommand, center.likeCommand,
-            center.dislikeCommand, center.bookmarkCommand];
+        s->commands = @{
+            @(Play): center.playCommand,
+            @(Pause): center.pauseCommand,
+            @(Toggle): center.togglePlayPauseCommand,
+            @(Stop): center.stopCommand,
+            @(Next): center.nextTrackCommand,
+            @(Previous): center.previousTrackCommand,
+            @(Forward): center.skipForwardCommand,
+            @(Backward): center.skipBackwardCommand,
+            @(Position): center.changePlaybackPositionCommand,
+            @(Rewind): center.seekBackwardCommand,
+            @(FastForward): center.seekForwardCommand,
+            @(Shuffle): center.changeShuffleModeCommand,
+            @(Repeat): center.changeRepeatModeCommand,
+            @(Rate): center.changePlaybackRateCommand,
+            @(Like): center.likeCommand,
+            @(Dislike): center.dislikeCommand,
+            @(Bookmark): center.bookmarkCommand,
+        };
+        s->forward = center.skipForwardCommand.preferredIntervals;
+        s->backward = center.skipBackwardCommand.preferredIntervals;
+        s->rates = center.changePlaybackRateCommand.supportedPlaybackRates;
+        s->repeat = center.changeRepeatModeCommand.currentRepeatType;
+        s->shuffle = center.changeShuffleModeCommand.currentShuffleType;
+        s->savedInfo = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
+        s->savedState = MPNowPlayingInfoCenter.defaultCenter.playbackState;
         center.skipForwardCommand.preferredIntervals = @[@15];
         center.skipBackwardCommand.preferredIntervals = @[@15];
         BMCInbox *inbox = s->inbox;
-        unsigned index = 0;
-        for (MPRemoteCommand *command in s->commands) {
-            Key key = (Key)++index;
+        for (NSNumber *number in s->commands) {
+            MPRemoteCommand *command = s->commands[number];
+            Key key = (Key)number.unsignedIntValue;
+            s->savedEnabled[number] = @(command.enabled);
             command.enabled = NO;
             id token = [command addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
                 return deliver(inbox, key, event);
             }];
-            [s->tokens addObject:token];
+            s->tokens[number] = token;
         }
         return (uintptr_t)CFBridgingRetain(s);
     }
@@ -102,14 +131,20 @@ void bmc_destroy(uintptr_t handle) {
         BMCSession *s = CFBridgingRelease((void *)handle);
         @synchronized (s->inbox) { s->inbox->queue.closed = true; }
         CFRunLoopSourceInvalidate(s->inbox->source);
-        NSUInteger index = 0;
-        for (MPRemoteCommand *command in s->commands) {
-            [command removeTarget:s->tokens[index++]];
-            command.enabled = NO;
+        for (NSNumber *number in s->commands) {
+            MPRemoteCommand *command = s->commands[number];
+            [command removeTarget:s->tokens[number]];
+            command.enabled = [s->savedEnabled[number] boolValue];
         }
+        MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
+        center.skipForwardCommand.preferredIntervals = s->forward;
+        center.skipBackwardCommand.preferredIntervals = s->backward;
+        center.changePlaybackRateCommand.supportedPlaybackRates = s->rates;
+        center.changeRepeatModeCommand.currentRepeatType = s->repeat;
+        center.changeShuffleModeCommand.currentShuffleType = s->shuffle;
         MPNowPlayingInfoCenter *info = MPNowPlayingInfoCenter.defaultCenter;
-        info.playbackState = MPNowPlayingPlaybackStateStopped;
-        info.nowPlayingInfo = nil;
+        info.nowPlayingInfo = s->savedInfo;
+        info.playbackState = s->savedState;
         active = false;
     }
 }
@@ -125,45 +160,58 @@ int bmc_publish(uintptr_t handle, const Snapshot *v,
         BMCSession *s = (__bridge BMCSession *)(void *)handle;
         MPNowPlayingInfoCenter *info = MPNowPlayingInfoCenter.defaultCenter;
         MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
-        NSString *url = text(art, nu);
-        if (![s->artURL isEqual:url]) {
-            s->artURL = url;
-            s->artwork = nil;
-            NSURL *file = [NSURL URLWithString:url];
-            if (file.isFileURL && !file.host.length) {
-                NSImage *image = [[NSImage alloc] initWithContentsOfURL:file];
-                if (image && image.size.width > 0 && image.size.height > 0) {
-                    s->artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size
-                        requestHandler:^NSImage *(CGSize size){ (void)size; return image; }];
+        Snapshot old;
+        @synchronized (s->inbox) {
+            old = s->inbox->queue.current;
+            update(&s->inbox->queue, v);
+        }
+        if (old.enabled != v->enabled) {
+            for (NSNumber *key in s->commands) s->commands[key].enabled = allows(v, key.unsignedIntValue);
+        }
+        if (!old.rate || old.repeat != v->repeat)
+            center.changeRepeatModeCommand.currentRepeatType = v->repeat == 1 ? MPRepeatTypeOne :
+                v->repeat == 2 ? MPRepeatTypeAll : MPRepeatTypeOff;
+        if (!old.rate || old.shuffle != v->shuffle)
+            center.changeShuffleModeCommand.currentShuffleType = v->shuffle ? MPShuffleTypeItems : MPShuffleTypeOff;
+        if (old.low != v->low || old.high != v->high) {
+            NSMutableOrderedSet *rates = [NSMutableOrderedSet orderedSetWithObject:@(v->low)];
+            for (NSNumber *x in @[@0.5, @0.75, @1, @1.25, @1.5, @2])
+                if (x.doubleValue >= v->low && x.doubleValue <= v->high) [rates addObject:x];
+            [rates addObject:@(v->high)];
+            center.changePlaybackRateCommand.supportedPlaybackRates = rates.array;
+        }
+        if (v->metadata_changed) {
+            NSString *url = text(art, nu);
+            if (![s->artURL isEqual:url]) {
+                s->artURL = url;
+                s->artwork = nil;
+                NSURL *file = [NSURL URLWithString:url];
+                if (file.isFileURL && !file.host.length) {
+                    NSImage *image = [[NSImage alloc] initWithContentsOfURL:file];
+                    if (image && image.size.width > 0 && image.size.height > 0) {
+                        s->artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size
+                            requestHandler:^NSImage *(CGSize size){ (void)size; return image; }];
+                    }
                 }
             }
-        }
-        @synchronized (s->inbox) { update(&s->inbox->queue, v); }
-        unsigned index = 0;
-        for (MPRemoteCommand *command in s->commands) command.enabled = allows(v, ++index);
-        center.changeRepeatModeCommand.currentRepeatType = v->repeat == 1 ? MPRepeatTypeOne :
-            v->repeat == 2 ? MPRepeatTypeAll : MPRepeatTypeOff;
-        center.changeShuffleModeCommand.currentShuffleType = v->shuffle ? MPShuffleTypeItems : MPShuffleTypeOff;
-        NSMutableOrderedSet *rates = [NSMutableOrderedSet orderedSetWithObject:@(v->low)];
-        for (NSNumber *x in @[@0.5, @0.75, @1, @1.25, @1.5, @2])
-            if (x.doubleValue >= v->low && x.doubleValue <= v->high) [rates addObject:x];
-        [rates addObject:@(v->high)];
-        center.changePlaybackRateCommand.supportedPlaybackRates = rates.array;
-        if (v->present) {
-            NSMutableDictionary *d = [@{
+            s->metadata = v->present ? [@{
                 MPMediaItemPropertyTitle: text(title, nt),
                 MPMediaItemPropertyArtist: text(artist, na),
                 MPMediaItemPropertyAlbumTitle: text(album, nb),
-                MPNowPlayingInfoPropertyExternalContentIdentifier: [@(v->id) stringValue],
-                MPNowPlayingInfoPropertyElapsedPlaybackTime: @(v->position / 1e6),
-                MPNowPlayingInfoPropertyPlaybackRate: @(v->playback == 2 ? v->rate : 0)
-            } mutableCopy];
-            if (v->duration) d[MPMediaItemPropertyPlaybackDuration] = @(v->duration / 1e6);
-            if (s->artwork) d[MPMediaItemPropertyArtwork] = s->artwork;
-            info.nowPlayingInfo = d;
-        } else info.nowPlayingInfo = nil;
-        info.playbackState = v->playback == 2 ? MPNowPlayingPlaybackStatePlaying :
-            v->playback == 1 ? MPNowPlayingPlaybackStatePaused : MPNowPlayingPlaybackStateStopped;
+                MPNowPlayingInfoPropertyExternalContentIdentifier: [@(v->id) stringValue]
+            } mutableCopy] : nil;
+            if (v->duration) s->metadata[MPMediaItemPropertyPlaybackDuration] = @(v->duration / 1e6);
+            if (s->artwork) s->metadata[MPMediaItemPropertyArtwork] = s->artwork;
+        }
+        if (v->metadata_changed || old.position != v->position || old.playback != v->playback ||
+            old.rate != v->rate || v->playback == 2) {
+            s->metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(v->position / 1e6);
+            s->metadata[MPNowPlayingInfoPropertyPlaybackRate] = @(v->playback == 2 ? v->rate : 0);
+            info.nowPlayingInfo = s->metadata;
+        }
+        if (!old.rate || old.playback != v->playback)
+            info.playbackState = v->playback == 2 ? MPNowPlayingPlaybackStatePlaying :
+                v->playback == 1 ? MPNowPlayingPlaybackStatePaused : MPNowPlayingPlaybackStateStopped;
         return 0;
     }
 }
