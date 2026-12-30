@@ -6,6 +6,11 @@ Package {
     caps: [.Net, .Clock, .Env, .Fs, .Random, .Stdio]
     ffi: Ffi {
         symbols: ["bmc_create", "bmc_destroy", "bmc_publish", "bmc_next"]
+        windows: Link {
+            c_sources: ["native/windows.cpp"]
+            c_flags: ["-std=c++17"]
+            libs: ["windowsapp", "ole32", "user32", "runtimeobject"]
+        }
         macos: Link {
             c_sources: ["native/apple.mm"]
             c_flags: ["-std=c++17", "-fobjc-arc"]
