@@ -135,3 +135,28 @@ test "the clock never invents a position without a track" {
     s.validate()?
     assert position(s, 1000000000) == 0
 }
+
+test "embedded covers are bounded and cannot conflict with a URL" {
+    let jpeg: Vec<u8> = [255u8, 216u8, 255u8, 0u8]
+    let s = State { track: .Some(Track { id: 1, title: "Test", artwork_bytes: move jpeg }) }
+    s.validate()?
+    assert snapshot(s).embedded == 1
+    let _ = object(Config { id: "test", identity: "Test" }, s)?
+    s.track = .Some(Track { id: 1, title: "Test", artwork_bytes: [255u8, 216u8, 255u8], artwork_url: "file:///test" })
+    assert (try s.validate()) is .Err(.Invalid(.ArtworkBytes))
+    s.track = .Some(Track { id: 1, title: "Test", artwork_bytes: [0u8] })
+    assert (try s.validate()) is .Err(.Invalid(.ArtworkBytes))
+    let oversized = Vec.filled(524289, 255u8)
+    oversized[1] = 216u8
+    s.track = .Some(Track { id: 1, title: "Test", artwork_bytes: move oversized })
+    assert (try s.validate()) is .Err(.Invalid(.ArtworkBytes))
+}
+
+test "buffering freezes the clock without changing toggle intent" {
+    let s = State { track: .Some(Track { id: 1, title: "Test" }), playback: .Playing,
+        buffering: true, position_us: 500, actions: Actions { play: false } }
+    assert position(s, 1000000000) == 500 && allowed(s, .Toggle)
+    assert snapshot(s).buffering == 1
+    s.buffering = false
+    assert position(s, 1000000000) == 1000500
+}

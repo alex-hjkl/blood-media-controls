@@ -33,6 +33,7 @@ int main() {
     INTERFACE_ID(ISystemMediaTransportControls2);
     INTERFACE_ID(IMusicDisplayProperties2);
     INTERFACE_ID(IUriRuntimeClassFactory);
+    INTERFACE_ID(IRandomAccessStream);
     INTERFACE_ID(IRandomAccessStreamReferenceStatics);
     INTERFACE_ID(ISystemMediaTransportControlsTimelineProperties);
 #define HANDLER_ID(name, args) interface_id<TypedEventHandler<SystemMediaTransportControls, args>>(#name)

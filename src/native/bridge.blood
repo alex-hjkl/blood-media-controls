@@ -11,7 +11,7 @@ priv enum Key {
 @repr(C)
 priv struct Snapshot {
     id: u64, duration: i64, position: i64, rate: f64, low: f64, high: f64,
-    enabled: u32, playback: i32, repeat: i32, shuffle: i32, present: i32, metadata_changed: i32
+    enabled: u32, playback: i32, repeat: i32, shuffle: i32, present: i32, metadata_changed: i32, embedded: i32, buffering: i32
 }
 
 /// Provide at the application root. Only this package may call these operations.
@@ -53,6 +53,8 @@ priv fn snapshot(s: State, metadata_changed: bool = true) -> Snapshot {
         repeat: match s.repeat { .Off => 0, .One => 1, .All => 2 },
         shuffle: if s.shuffle { 1 } else { 0 },
         metadata_changed: if metadata_changed { 1 } else { 0 },
+        embedded: if s.track is .Some(t) && !t.artwork_bytes.is_empty() { 1 } else { 0 },
+        buffering: if s.playback == .Playing && s.buffering { 1 } else { 0 },
         present: if s.track is .Some(_) { 1 } else { 0 }
     }
 }
@@ -60,7 +62,8 @@ priv fn snapshot(s: State, metadata_changed: bool = true) -> Snapshot {
 priv fn native_publish(h: u64, s: State, metadata_changed: bool = true) needs { Native } fails { Error } {
     let snap = snapshot(s, metadata_changed)
     let code = if metadata_changed && s.track is .Some(t) {
-        Native.publish(h, snap, t.title, t.artist, t.album, t.artwork_url)
+        if snap.embedded == 1 { Native.publish(h, snap, t.title, t.artist, t.album, t.artwork_bytes) }
+        else { Native.publish(h, snap, t.title, t.artist, t.album, t.artwork_url) }
     } else { Native.publish(h, snap, "", "", "", "") }
     if code != 0 { fail Error.Native { operation: .Publish, code } }
 }

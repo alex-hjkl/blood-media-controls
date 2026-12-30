@@ -43,6 +43,8 @@ pub struct Track {
     artist: str = ""
     album: str = ""
     artwork_url: str = ""
+    // A trusted JPEG or PNG thumbnail, mutually exclusive with artwork_url.
+    artwork_bytes: Vec<u8> = []
     url: str = ""
     duration_us: i64 = 0
 }
@@ -74,6 +76,7 @@ pub struct Actions {
 pub struct State {
     track: Option<Track> = .None
     playback: Playback = .Stopped
+    buffering: bool = false
     position_us: i64 = 0
     rate: f64 = 1.0
     volume: f64 = 1.0
@@ -85,7 +88,7 @@ pub struct State {
 @derive(Copy, Eq, Show)
 pub enum Field {
     Id, Identity, DesktopEntry, Scheme, MimeType, Window,
-    Volume, RateRange, Rate, Position, Duration, Seek, Title, Artist, Album, ArtworkUrl, Url
+    Volume, RateRange, Rate, Position, Duration, Seek, Title, Artist, Album, ArtworkUrl, ArtworkBytes, Url
 }
 
 @derive(Eq, Show)
@@ -117,6 +120,11 @@ pub fn State.validate(s: State) fails { Error } {
         if !clean(t.artist) { fail Error.Invalid(.Artist) }
         if !clean(t.album) { fail Error.Invalid(.Album) }
         if !clean(t.artwork_url) { fail Error.Invalid(.ArtworkUrl) }
+        if !t.artwork_bytes.is_empty() {
+            if !t.artwork_url.is_empty() || t.artwork_bytes.len() > 524288 || image_mime(t.artwork_bytes) == "" {
+                fail Error.Invalid(.ArtworkBytes)
+            }
+        }
         if !clean(t.url) { fail Error.Invalid(.Url) }
     } else {
         if s.position_us != 0 { fail Error.Invalid(.Position) }
@@ -153,4 +161,10 @@ priv fn allowed(s: State, cmd: Command) -> bool {
         .Like => a.like, .Dislike => a.dislike, .Bookmark => a.bookmark,
         .Record => a.record, .ChannelUp | .ChannelDown => a.channels,
     }
+}
+
+priv fn image_mime(bytes: [u8]) -> str {
+    if bytes.len() >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255 { return "image/jpeg" }
+    if bytes.len() >= 8 && bytes[0..8] == [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8] { return "image/png" }
+    ""
 }

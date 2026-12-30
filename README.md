@@ -127,6 +127,12 @@ Blood traps skip defers.
   `state.validate()?` and `config.validate()?` work without host services.
   `Error.Invalid(field)` identifies the rejected field, for example
   `.Invalid(.Duration)` or `.Invalid(.RateRange)`.
+- Supply a trusted JPEG or PNG thumbnail in `Track.artwork_bytes` (up to 512 KiB)
+  or set `artwork_url`. They are mutually exclusive. The format check inspects
+  signatures only. Decode and resize untrusted images before passing them in.
+  Embedded artwork stays in memory. MPRIS clients vary in data URI support.
+- Set `State.buffering` while a playing stream stalls. This freezes the timeline
+  without changing toggle intent. Publish a fresh position when resuming.
 - Put an artwork URI in `Track.artwork_url`. Use a trusted local `file:///`
   URL for portability. The platform notes below cover loader restrictions.
 - Use lowercase URI schemes without a colon in `Config.schemes`. An empty list
@@ -178,7 +184,8 @@ failed. `Error.Native` identifies the failing operation and signed platform erro
 | Shuffle, repeat, speed | Writable properties | Change commands | Change requests |
 | Player volume | Writable property | No | No |
 | Metadata, playing state and timing | Yes | Yes | Implemented |
-| Artwork | URI | Local file URL | WinRT stream reference URI |
+| Artwork | URI or embedded data URI | Local file URL or bytes | URI or in-memory stream |
+| Buffering | Frozen position | Playing at zero rate | Changing |
 | Additional actions | Raise, Quit, OpenUri | Like, dislike, bookmark | Record, channel up/down |
 | Multiple players | Unique names | One per process | One per HWND |
 

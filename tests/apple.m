@@ -22,7 +22,7 @@ int main() {
                    [intervals isEqual:center.skipForwardCommand.preferredIntervals]);
             uintptr_t h = bmc_create(0);
             assert(h && !bmc_create(0));
-            Snapshot s = {42, 60000000, 2000000, 1.5, 1, 2, 1u << Play, 2, 1, 1, 1, 1};
+            Snapshot s = {42, 60000000, 2000000, 1.5, 1, 2, 1u << Play, 2, 1, 1, 1, 1, 0, 0};
             const uint8_t title[] = "Test";
             assert(!bmc_publish(h, &s, title, 4, NULL, 0, NULL, 0, bytes.bytes, bytes.length));
             MPNowPlayingInfoCenter *info = MPNowPlayingInfoCenter.defaultCenter;
@@ -52,6 +52,16 @@ int main() {
             assert([info.nowPlayingInfo[MPMediaItemPropertyTitle] isEqual:@"Test"]);
             assert(info.nowPlayingInfo[MPMediaItemPropertyArtwork] == cover);
             s.metadata_changed = 1;
+            NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            s.embedded = 1;
+            s.buffering = 1;
+            assert(!bmc_publish(h, &s, title, 4, NULL, 0, NULL, 0, png.bytes, png.length));
+            assert(info.playbackState == MPNowPlayingPlaybackStatePlaying);
+            assert([info.nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] doubleValue] == 0);
+            MPMediaItemArtwork *embedded = info.nowPlayingInfo[MPMediaItemPropertyArtwork];
+            assert(embedded && embedded != cover && [embedded imageWithSize:CGSizeMake(2, 2)]);
+            s.embedded = 0;
+            s.buffering = 0;
             s.present = 0;
             s.playback = 0;
             assert(!bmc_publish(h, &s, NULL, 0, NULL, 0, NULL, 0, NULL, 0));

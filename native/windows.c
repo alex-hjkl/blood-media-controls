@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <roapi.h>
+#include <shlwapi.h>
+#include <shcore.h>
 #include <windows.foundation.h>
 #include <windows.media.h>
 #include <windows.storage.streams.h>
@@ -220,20 +222,31 @@ static HRESULT text(const uint8_t *p, size_t n, HSTRING *out) {
     return hr;
 }
 
-static HRESULT artwork(MEDIA(ISystemMediaTransportControlsDisplayUpdater) *d, HSTRING url) {
+static HRESULT artwork(MEDIA(ISystemMediaTransportControlsDisplayUpdater) *d, HSTRING url, const uint8_t *bytes, size_t count) {
     HRESULT hr;
     FOUNDATION(IUriRuntimeClassFactory) *uris = NULL;
     FOUNDATION(IUriRuntimeClass) *uri = NULL;
     STREAM(IRandomAccessStreamReferenceStatics) *streams = NULL;
     STREAM(IRandomAccessStreamReference) *ref = NULL;
-    CHECK(factory(RuntimeClass_Windows_Foundation_Uri, &id_IUriRuntimeClassFactory, (void **)&uris));
-    CHECK(uris->lpVtbl->CreateUri(uris, url, &uri));
+    IStream *memory = NULL;
+    STREAM(IRandomAccessStream) *stream = NULL;
     CHECK(factory(RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference,
                   &id_IRandomAccessStreamReferenceStatics, (void **)&streams));
-    CHECK(streams->lpVtbl->CreateFromUri(streams, uri, &ref));
+    if (url) {
+        CHECK(factory(RuntimeClass_Windows_Foundation_Uri, &id_IUriRuntimeClassFactory, (void **)&uris));
+        CHECK(uris->lpVtbl->CreateUri(uris, url, &uri));
+        CHECK(streams->lpVtbl->CreateFromUri(streams, uri, &ref));
+    } else {
+        memory = SHCreateMemStream(bytes, (UINT)count);
+        if (!memory) { hr = E_OUTOFMEMORY; goto done; }
+        CHECK(CreateRandomAccessStreamOverStream(memory, BSOS_DEFAULT, &id_IRandomAccessStream, (void **)&stream));
+        CHECK(streams->lpVtbl->CreateFromStream(streams, stream, &ref));
+    }
     CHECK(d->lpVtbl->put_Thumbnail(d, ref));
 done:
     DROP(ref);
+    DROP(stream);
+    DROP(memory);
     DROP(streams);
     DROP(uri);
     DROP(uris);
@@ -309,8 +322,8 @@ int bmc_publish(uintptr_t h, const Snapshot *v,
             CHECK(music->lpVtbl->QueryInterface(music, &id_IMusicDisplayProperties2, (void **)&extra));
             CHECK(extra->lpVtbl->put_AlbumTitle(extra, album_s));
             if (nu) {
-                CHECK(text(art, nu, &art_s));
-                CHECK(artwork(d, art_s));
+                if (!v->embedded) CHECK(text(art, nu, &art_s));
+                CHECK(artwork(d, art_s, art, nu));
             }
         }
         CHECK(d->lpVtbl->Update(d));
@@ -318,8 +331,8 @@ int bmc_publish(uintptr_t h, const Snapshot *v,
     if (v->metadata_changed || old.position != v->position || old.rate != v->rate ||
         old.playback != v->playback || v->playback == 2 || allows(&old, Position) != allows(v, Position))
         CHECK(timeline(e, v));
-    if (!old.rate || old.playback != v->playback)
-        CHECK(c->lpVtbl->put_PlaybackStatus(c, v->playback == 2 ? MediaPlaybackStatus_Playing :
+    if (!old.rate || old.playback != v->playback || old.buffering != v->buffering)
+        CHECK(c->lpVtbl->put_PlaybackStatus(c, v->buffering ? MediaPlaybackStatus_Changing : v->playback == 2 ? MediaPlaybackStatus_Playing :
           v->playback == 1 ? MediaPlaybackStatus_Paused : MediaPlaybackStatus_Stopped));
     AcquireSRWLockExclusive(&s->events->lock);
     update(&s->events->queue, v);

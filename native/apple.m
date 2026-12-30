@@ -40,6 +40,7 @@ static void wake(void *context) { (void)context; }
     MPNowPlayingPlaybackState savedState;
     NSMutableDictionary *metadata;
     NSMutableDictionary *tokens;
+    NSData *artData;
     NSString *artURL;
     MPMediaItemArtwork *artwork;
 }
@@ -192,17 +193,21 @@ int bmc_publish(uintptr_t handle, const Snapshot *v,
             center.changePlaybackRateCommand.supportedPlaybackRates = rates.array;
         }
         if (v->metadata_changed) {
-            NSString *url = text(art, nu);
-            if (![s->artURL isEqual:url]) {
+            NSData *data = v->embedded ? [NSData dataWithBytes:art length:nu] : nil;
+            NSString *url = v->embedded ? nil : text(art, nu);
+            if (data ? ![data isEqual:s->artData] : ![url isEqual:s->artURL]) {
                 s->artURL = url;
+                s->artData = data;
                 s->artwork = nil;
-                NSURL *file = [NSURL URLWithString:url];
-                if (file.isFileURL && !file.host.length) {
-                    NSImage *image = [[NSImage alloc] initWithContentsOfURL:file];
-                    if (image && image.size.width > 0 && image.size.height > 0) {
-                        s->artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size
-                            requestHandler:^NSImage *(CGSize size){ (void)size; return image; }];
-                    }
+                NSImage *image = nil;
+                if (data) image = [[NSImage alloc] initWithData:data];
+                else if (url.length) {
+                    NSURL *file = [NSURL URLWithString:url];
+                    if (file.isFileURL && !file.host.length) image = [[NSImage alloc] initWithContentsOfURL:file];
+                }
+                if (image.size.width > 0 && image.size.height > 0) {
+                    s->artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size
+                        requestHandler:^NSImage *(CGSize size){ (void)size; return image; }];
                 }
             }
             s->metadata = v->present ? [@{
@@ -217,7 +222,7 @@ int bmc_publish(uintptr_t handle, const Snapshot *v,
         if (v->metadata_changed || old.position != v->position || old.playback != v->playback ||
             old.rate != v->rate || v->playback == 2) {
             s->metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(v->position / 1e6);
-            s->metadata[MPNowPlayingInfoPropertyPlaybackRate] = @(v->playback == 2 ? v->rate : 0);
+            s->metadata[MPNowPlayingInfoPropertyPlaybackRate] = @(v->playback == 2 && !v->buffering ? v->rate : 0);
             info.nowPlayingInfo = s->metadata;
         }
         if (!old.rate || old.playback != v->playback)

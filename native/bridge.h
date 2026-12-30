@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #include "types.h"
-_Static_assert(sizeof(Snapshot) == 72 && offsetof(Snapshot, enabled) == 48, "Snapshot ABI");
+_Static_assert(sizeof(Snapshot) == 80 && offsetof(Snapshot, enabled) == 48, "Snapshot ABI");
 
 static inline bool allows(const Snapshot *s, unsigned key) {
     return (s->enabled & (1u << key)) != 0;

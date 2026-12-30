@@ -15,6 +15,8 @@ typedef struct {
     int32_t shuffle;
     int32_t present;
     int32_t metadata_changed;
+    int32_t embedded;
+    int32_t buffering;
 } Snapshot;
 
 typedef enum {

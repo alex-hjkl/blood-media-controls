@@ -8,7 +8,7 @@ Package {
         symbols: ["bmc_create", "bmc_destroy", "bmc_publish", "bmc_next"]
         windows: Link {
             c_sources: ["native/windows.c"]
-            libs: ["uuid", "windowsapp", "ole32", "user32", "runtimeobject"]
+            libs: ["shcore", "shlwapi", "uuid", "windowsapp", "ole32", "user32", "runtimeobject"]
         }
         macos: Link {
             c_sources: ["native/apple.m"]

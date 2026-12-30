@@ -4,7 +4,9 @@ namespace app.demo
 priv const LENGTH: i64 = 180000000
 
 priv fn track(id: u64) -> media.Track {
-    media.Track { id, title: if id == 1 { "First Light" } else { "After Dark" },
+    // Tiny embedded PNG. A player can supply its own trusted thumbnail bytes.
+    let cover = std.enc.base64_decode_vec("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", .Standard) catch { std.Malformed => [] }
+    media.Track { id, artwork_bytes: move cover, title: if id == 1 { "First Light" } else { "After Dark" },
         artist: "Blood", album: "Demo", duration_us: LENGTH }
 }
 
@@ -43,6 +45,10 @@ pub fn main() fails { media.Error, std.sys.IoError } {
         defer media.Controls.close(move c)
         if std.sys.Env.var_non_empty("MEDIA_SMOKE") is .Some(_) {
             s.playback = .Playing
+            c.publish(s)?
+            s.buffering = true
+            c.publish(s)?
+            s.buffering = false
             c.publish(s)?
             let _ = c.poll()?
             let _ = c.wait(50)?
