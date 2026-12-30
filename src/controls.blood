@@ -8,6 +8,8 @@ pub linear struct Controls {
     priv at: u64
     priv linux: Option<Mpris>
     priv handle: u64
+    priv owner: u64 = std.perf.thread_id()
+    priv broken: bool = false
     priv buffered: bool = false
 }
 
@@ -73,15 +75,17 @@ priv fn position(s: State, elapsed_ns: u64) -> i64 {
 }
 
 /// Publish an authoritative snapshot. Mark discontinuous jumps with seeked.
-pub fn Controls.publish(mut c: Controls, s: State, seeked: bool = false)
+pub fn Controls.publish(mut c: Controls, s: State, update: Update = .Normal)
     needs { Native, std.sys.Net, std.sys.Clock, std.sys.Poll }
     fails { Error, std.sys.IoError } {
+    ensure_live(c)?
     s.validate()?
+    errdefer c.broken = true
     let now = std.sys.Clock.now()
     if std.os.target() is .Linux {
         if move c.linux.take() is .Some(m) {
             defer restore(mut c.linux, move m)
-            publish_linux(mut m, c.state, s, seeked) catch {
+            publish_linux(mut m, c.state, s, update == .Seeked) catch {
                 std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
                 e => fail Error.Bus(move e),
             }
@@ -99,11 +103,25 @@ pub fn Controls.publish(mut c: Controls, s: State, seeked: bool = false)
     c.at = now
 }
 
-/// Wait for a request or timeout. Zero services pending work without waiting for input.
-pub fn Controls.next(mut c: Controls, timeout_ms: u32) -> Option<Command>
+priv fn ensure_live(c: Controls) fails { Error } {
+    if c.owner != std.perf.thread_id() { fail Error.WrongThread }
+    if c.broken { fail Error.Disconnected }
+}
+
+/// Service pending work without waiting for input.
+pub fn Controls.poll(mut c: Controls) -> Option<Command>
     needs { Native, std.sys.Net, std.sys.Clock, std.sys.Poll }
     fails { Error, std.sys.IoError } {
+    c.wait(0)?
+}
+
+/// Wait up to timeout_ms for an incoming request.
+pub fn Controls.wait(mut c: Controls, timeout_ms: u32) -> Option<Command>
+    needs { Native, std.sys.Net, std.sys.Clock, std.sys.Poll }
+    fails { Error, std.sys.IoError } {
+    ensure_live(c)?
     if std.os.target() is .Linux {
+        errdefer c.broken = true
         if move c.linux.take() is .Some(m) {
             defer restore(mut c.linux, move m)
             return receive(mut m, c.cfg, c.state, c.at, timeout_ms, mut c.buffered) catch {
@@ -113,60 +131,9 @@ pub fn Controls.next(mut c: Controls, timeout_ms: u32) -> Option<Command>
         }
         fail Error.Unavailable
     }
-    native_next(c.handle, c.state, timeout_ms)?
-}
-
-priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32, mut buffered: bool) -> Option<Command>
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
-    buffered = false
-    let until = bus.timeout_ms(ms.to_u64())
-    for _ in 0..64 {
-        let msg = if ms == 0 {
-            match move m.conn.try_receive()? {
-                .Ready(x) => move x, .Progress => continue, .Pending => return .None,
-            }
-        } else {
-            m.conn.receive(until) catch { bus.Error.Timeout => return .None, _ => ? }
-        }
-        if msg.kind() != bus.Kind.Call { continue }
-        let pos = position(s, std.sys.Clock.now() - at)
-        let Answer { response, command } = route(mut m.obj, cfg, s, msg, pos)?
-        m.conn.respond(msg, move response, bus.timeout_ms(1000))?
-        if command is .Some(_) { return move command }
-    }
-    buffered = true
-    .None
-}
-
-priv fn change(mut m: Mpris, iface: str, name: str, move value: bus.Value, until: u64)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
-    let signal = m.obj.update(iface, name, move value)?
-    let _ = m.conn.send(move signal, until)?
-}
-
-priv fn publish_linux(mut m: Mpris, old: State, s: State, seeked: bool)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
-    let until = bus.timeout_ms(1000)
-    let a = s.actions
-    let b = old.actions
-    if s.track != old.track { change(mut m, PLAYER, "Metadata", metadata(s), until)? }
-    if s.playback != old.playback { change(mut m, PLAYER, "PlaybackStatus", .Text(status(s.playback)), until)? }
-    if s.rate != old.rate { change(mut m, PLAYER, "Rate", .Double(s.rate), until)? }
-    if s.shuffle != old.shuffle { change(mut m, PLAYER, "Shuffle", .Bool(s.shuffle), until)? }
-    if s.repeat != old.repeat { change(mut m, PLAYER, "LoopStatus", .Text(loop_name(s.repeat)), until)? }
-    if s.volume != old.volume { change(mut m, PLAYER, "Volume", .Double(s.volume), until)? }
-    if a.play != b.play { change(mut m, PLAYER, "CanPlay", .Bool(a.play), until)? }
-    if a.pause != b.pause { change(mut m, PLAYER, "CanPause", .Bool(a.pause), until)? }
-    if a.next != b.next { change(mut m, PLAYER, "CanGoNext", .Bool(a.next), until)? }
-    if a.previous != b.previous { change(mut m, PLAYER, "CanGoPrevious", .Bool(a.previous), until)? }
-    if a.seek != b.seek { change(mut m, PLAYER, "CanSeek", .Bool(a.seek), until)? }
-    if a.min_rate != b.min_rate { change(mut m, PLAYER, "MinimumRate", .Double(a.min_rate), until)? }
-    if a.max_rate != b.max_rate { change(mut m, PLAYER, "MaximumRate", .Double(a.max_rate), until)? }
-    if a.quit != b.quit { change(mut m, ROOT, "CanQuit", .Bool(a.quit), until)? }
-    if a.raise != b.raise { change(mut m, ROOT, "CanRaise", .Bool(a.raise), until)? }
-    if seeked {
-        let signal = m.obj.emit(PLAYER, "Seeked", [.I64(s.position_us)])?
-        let _ = m.conn.send(move signal, until)?
+    native_next(c.handle, c.state, timeout_ms) catch {
+        Error.Overflow => fail Error.Overflow,
+        e => { c.broken = true; fail e },
     }
 }
 
@@ -177,22 +144,3 @@ priv fn restore(mut slot: Option<Mpris>, move m: Mpris) needs { std.sys.Net, std
         bus.Connection.close(move conn)
     }
 }
-
-/// Register the Linux session socket with a caller-owned poller. Returns false on other platforms.
-pub fn Controls.register(c: Controls, mut poller: std.sys.Poller, token: std.sys.Token) -> bool
-    needs { std.sys.Poll } fails { std.sys.IoError } {
-    if c.linux is .Some(m) {
-        std.sys.Poll.register_fd(mut poller, m.conn.socket(), token, std.sys.Interest.of(.Readable))?
-        return true
-    }
-    false
-}
-
-pub fn Controls.deregister(c: Controls, mut poller: std.sys.Poller)
-    needs { std.sys.Poll } fails { std.sys.IoError } {
-    if c.linux is .Some(m) { std.sys.Poll.deregister_fd(mut poller, m.conn.socket())? }
-}
-
-/// A bounded Linux dispatch pass yielded before draining the connection.
-/// Call next(0) again before sleeping on a registered poller.
-pub fn Controls.needs_dispatch(c: Controls) -> bool { c.buffered }

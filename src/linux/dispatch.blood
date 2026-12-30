@@ -1,0 +1,56 @@
+namespace media
+
+priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32, mut buffered: bool) -> Option<Command>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
+    buffered = false
+    let until = bus.timeout_ms(ms.to_u64())
+    for _ in 0..64 {
+        let msg = if ms == 0 {
+            match move m.conn.try_receive()? {
+                .Ready(x) => move x, .Progress => continue, .Pending => return .None,
+            }
+        } else {
+            m.conn.receive(until) catch { bus.Error.Timeout => return .None, _ => ? }
+        }
+        if msg.kind() != bus.Kind.Call { continue }
+        let pos = position(s, std.sys.Clock.now() - at)
+        let Answer { response, command } = route(mut m.obj, cfg, s, msg, pos)?
+        m.conn.respond(msg, move response, bus.timeout_ms(1000))?
+        if command is .Some(_) { return move command }
+    }
+    buffered = true
+    .None
+}
+
+priv fn change(mut m: Mpris, iface: str, name: str, move value: bus.Value, until: u64)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
+    let signal = m.obj.update(iface, name, move value)?
+    let _ = m.conn.send(move signal, until)?
+}
+
+priv fn publish_linux(mut m: Mpris, old: State, s: State, seeked: bool)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
+    let until = bus.timeout_ms(1000)
+    let a = s.actions
+    let b = old.actions
+    if s.track != old.track { change(mut m, PLAYER, "Metadata", metadata(s), until)? }
+    if s.playback != old.playback { change(mut m, PLAYER, "PlaybackStatus", .Text(status(s.playback)), until)? }
+    if s.rate != old.rate { change(mut m, PLAYER, "Rate", .Double(s.rate), until)? }
+    if s.shuffle != old.shuffle { change(mut m, PLAYER, "Shuffle", .Bool(s.shuffle), until)? }
+    if s.repeat != old.repeat { change(mut m, PLAYER, "LoopStatus", .Text(loop_name(s.repeat)), until)? }
+    if s.volume != old.volume { change(mut m, PLAYER, "Volume", .Double(s.volume), until)? }
+    if a.play != b.play { change(mut m, PLAYER, "CanPlay", .Bool(a.play), until)? }
+    if a.pause != b.pause { change(mut m, PLAYER, "CanPause", .Bool(a.pause), until)? }
+    if a.next != b.next { change(mut m, PLAYER, "CanGoNext", .Bool(a.next), until)? }
+    if a.previous != b.previous { change(mut m, PLAYER, "CanGoPrevious", .Bool(a.previous), until)? }
+    if a.seek != b.seek { change(mut m, PLAYER, "CanSeek", .Bool(a.seek), until)? }
+    if a.min_rate != b.min_rate { change(mut m, PLAYER, "MinimumRate", .Double(a.min_rate), until)? }
+    if a.max_rate != b.max_rate { change(mut m, PLAYER, "MaximumRate", .Double(a.max_rate), until)? }
+    if a.quit != b.quit { change(mut m, ROOT, "CanQuit", .Bool(a.quit), until)? }
+    if a.raise != b.raise { change(mut m, ROOT, "CanRaise", .Bool(a.raise), until)? }
+    if seeked {
+        let signal = m.obj.emit(PLAYER, "Seeked", [.I64(s.position_us)])?
+        let _ = m.conn.send(move signal, until)?
+    }
+}
+

@@ -7,13 +7,13 @@ pub fn main() fails { media.Error, std.sys.IoError } {
         defer media.Controls.close(move c)
         let poller = std.sys.Poll.open()?
         defer std.sys.Poll.close(mut poller)?
-        if !c.register(mut poller, std.sys.Token { raw: 7 })? { return }
-        defer c.deregister(mut poller)?
+        if !media.linux.register(c, mut poller, std.sys.Token { raw: 7 })? { return }
+        defer media.linux.deregister(c, mut poller)?
         let events: Vec<std.sys.PollEvent> = []
         loop {
-            let cmd = c.next(0)?
+            let cmd = c.poll()?
             if cmd is .Some(.Stop) { break }
-            if cmd is .Some(_) || c.needs_dispatch() { continue }
+            if cmd is .Some(_) || media.linux.needs_dispatch(c) { continue }
             let n = std.sys.Poll.wait(mut poller, mut events, .Some(5000000000))?
             if n == 0 { break }
         }

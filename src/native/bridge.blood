@@ -38,7 +38,7 @@ priv fn native_publish(h: u64, s: State) needs { Native } fails { Error } {
     let code = if s.track is .Some(t) {
         Native.publish(h, snap, t.title, t.artist, t.album, t.artwork)
     } else { Native.publish(h, snap, "", "", "", "") }
-    if code != 0 { fail Error.Native(code) }
+    if code != 0 { fail Error.Native { operation: .Publish, code } }
 }
 
 priv fn decode(s: State, key: i32, x: f64) -> Option<Command> fails { Error } {
@@ -47,11 +47,12 @@ priv fn decode(s: State, key: i32, x: f64) -> Option<Command> fails { Error } {
         0 => return .None, -1 => fail Error.Overflow,
         1 => .Play, 2 => .Pause, 3 => .Toggle, 4 => .Stop, 5 => .Next, 6 => .Previous,
         7 => .Seek(x.to_i64()), 8 => .Seek(-x.to_i64()), 9 => .Position(x.to_i64()),
-        10 => .Rewind(x != 0.0), 11 => .FastForward(x != 0.0), 12 => .Shuffle(x != 0.0),
+        10 => .Rewind(if x == 0.0 { .End } else { .Begin }),
+        11 => .FastForward(if x == 0.0 { .End } else { .Begin }), 12 => .Shuffle(x != 0.0),
         13 => .Loop(if x == 0.0 { .Off } else if x == 1.0 { .One } else { .All }),
         14 => .Rate(x), 15 => .Like, 16 => .Dislike, 17 => .Bookmark,
         18 => .Record, 19 => .ChannelUp, 20 => .ChannelDown,
-        _ => fail Error.Native(key),
+        _ => fail Error.Native { operation: .Receive, code: key },
     }
     if allowed(s, cmd) { return .Some(move cmd) }
     .None

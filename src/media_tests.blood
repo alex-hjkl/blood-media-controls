@@ -37,7 +37,7 @@ test "native event conversion and mask" {
     let snap = snapshot(s)
     assert snap.id == 5 && snap.enabled & (1u32 << 9) != 0
     assert decode(s, 8, 15000000.0)? is .Some(.Seek(-15000000))
-    assert decode(s, 10, 0.0)? is .Some(.Rewind(false))
+    assert decode(s, 10, 0.0)? is .Some(.Rewind(.End))
     assert decode(s, 13, 2.0)? is .Some(.Loop(.All))
     assert decode(s, 14, 2.5)? is .None
     assert decode(s, 5, 0.0)? is .None

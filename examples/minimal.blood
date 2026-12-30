@@ -9,7 +9,7 @@ pub fn main() fails { media.Error, std.sys.IoError } {
         let controls = media.open(media.Config { id: "signal", identity: "Signal" }, state)?
         defer media.Controls.close(move controls)
         loop {
-            let cmd = controls.next(10000)?
+            let cmd = controls.wait(10000)?
             match cmd {
                 .Some(.Play) => state.playback = .Playing,
                 .Some(.Pause) => state.playback = .Paused,

@@ -49,12 +49,12 @@ pub fn main() fails { media.Error, std.sys.IoError } {
         if std.sys.Env.var_non_empty("MEDIA_SMOKE") is .Some(_) {
             s.playback = .Playing
             c.publish(s)?
-            let _ = c.next(50)?
+            let _ = c.wait(50)?
             return
         }
         let at = std.sys.Clock.now()
         loop {
-            let cmd = c.next(30000)?
+            let cmd = c.wait(30000)?
             let now = std.sys.Clock.now()
             if s.playback == .Playing {
                 shift(mut s, ((now - at).to_f64() / 1000.0 * s.rate).to_i64())
@@ -66,7 +66,7 @@ pub fn main() fails { media.Error, std.sys.IoError } {
                 std.sys.Stdio.eprintln("$request")
                 apply(mut s, request)
             } else { false }
-            c.publish(s, jumped)?
+            c.publish(s, if jumped { .Seeked } else { .Normal })?
         }
     }
 }

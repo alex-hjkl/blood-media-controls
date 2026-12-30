@@ -1,0 +1,20 @@
+namespace media.linux
+
+/// Register the Linux session socket with a caller-owned poller. Returns false on other platforms.
+pub fn register(c: media.Controls, mut poller: std.sys.Poller, token: std.sys.Token) -> bool
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    if c.linux is .Some(m) {
+        std.sys.Poll.register_fd(mut poller, m.conn.socket(), token, std.sys.Interest.of(.Readable))?
+        return true
+    }
+    false
+}
+
+pub fn deregister(c: media.Controls, mut poller: std.sys.Poller)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    if c.linux is .Some(m) { std.sys.Poll.deregister_fd(mut poller, m.conn.socket())? }
+}
+
+/// A bounded Linux dispatch pass yielded before draining the connection.
+/// Call poll() again before sleeping on a registered poller.
+pub fn needs_dispatch(c: media.Controls) -> bool { c.buffered }
