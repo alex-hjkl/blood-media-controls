@@ -65,7 +65,7 @@ Package {
     ffi: Ffi {}
     deps: [Dep {
         name: "media"
-        source: .Git { url: "https://github.com/alex-hjkl/blood-media-controls.git", tag: "v0.1.0" }
+        source: .Git { url: "https://github.com/alex-hjkl/blood-media-controls.git", tag: "v0.2.0" }
         caps: [.Net, .Clock, .Env, .Fs, .Random]
         allow_ffi: true
     }]

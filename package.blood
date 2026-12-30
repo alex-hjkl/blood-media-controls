@@ -1,6 +1,6 @@
 Package {
     name: "media"
-    version: "0.1.0"
+    version: "0.2.0"
     toolchain: "0.0.28"
     src: "src"
     caps: [.Net, .Clock, .Env, .Fs, .Random]
