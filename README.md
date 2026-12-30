@@ -5,7 +5,7 @@ Your player owns playback. There is no audio engine, UI dependency, background
 worker or required event loop.
 
 The package name is `media`. It pins [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
-and [blood-bus 0.6.0](https://github.com/alex-hjkl/blood-bus/tree/v0.6.0).
+and [blood-bus 0.7.0](https://github.com/alex-hjkl/blood-bus/tree/v0.7.0).
 Linux and macOS have been exercised locally. The current Windows adapter is
 unverified. The Windows CI job builds and runs a separate SMTC smoke test.
 
@@ -237,18 +237,14 @@ Review the identifiers against `native/ids.h` before replacing it. This helper
 is separate from the C runtime.
 
 Linux groups property changes into one signal per interface. Position reads
-bypass the notification path. The default build uses the published bus API.
-To exercise `refresh`, `inspect_set` and `update_many` with the unpublished
-blood-bus changes, run the following from the media repository on Linux.
+bypass the notification path. To test a local blood-bus checkout on Linux, run
 
 ```sh
 python3 examples/build.py --bus ../blood-bus
 dbus-run-session -- /usr/bin/python3 tests/mpris.py
 ```
 
-This uses the local bus sources and [the new property adapter](tests/properties-next.blood.in)
-inside the temporary workspace. It leaves the distribution manifest and
-lockfile unchanged. Run the default example build again to switch back.
+This leaves the distribution manifest and lockfile unchanged. Run the default example build again to switch back.
 
 On Ubuntu install Clang, LLD, the corresponding libclang-rt development
 package, dbus-daemon, libglib2.0-bin, playerctl, python3-dbus and python3-gi.

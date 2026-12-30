@@ -22,37 +22,17 @@ priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32, mut buffe
     .None
 }
 
-priv struct Change { name: str, value: bus.Value }
-
-priv fn flush_changes(mut m: Mpris, iface: str, move changes: Vec<Change>, until: u64)
+priv fn flush_changes(mut m: Mpris, iface: str, move changes: Vec<bus.Change>, until: u64)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
     if changes.len() == 0 { return }
-    let signal = batch(mut m.obj, iface, move changes)?
+    let signal = m.obj.update_many(iface, move changes)?
     let _ = m.conn.send(move signal, until)?
 }
 
 priv fn publish_linux(mut m: Mpris, old: State, s: State, seeked: bool)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
     let until = bus.timeout_ms(1000)
-    let a = s.actions
-    let b = old.actions
-    let player: Vec<Change> = []
-    let root: Vec<Change> = []
-    if s.track != old.track { player.push(Change { name: "Metadata", value: metadata(s) }) }
-    if s.playback != old.playback { player.push(Change { name: "PlaybackStatus", value: .Text(status(s.playback)) }) }
-    if s.rate != old.rate { player.push(Change { name: "Rate", value: .Double(s.rate) }) }
-    if s.shuffle != old.shuffle { player.push(Change { name: "Shuffle", value: .Bool(s.shuffle) }) }
-    if s.repeat != old.repeat { player.push(Change { name: "LoopStatus", value: .Text(loop_name(s.repeat)) }) }
-    if s.volume != old.volume { player.push(Change { name: "Volume", value: .Double(s.volume) }) }
-    if a.play != b.play { player.push(Change { name: "CanPlay", value: .Bool(a.play) }) }
-    if a.pause != b.pause { player.push(Change { name: "CanPause", value: .Bool(a.pause) }) }
-    if a.next != b.next { player.push(Change { name: "CanGoNext", value: .Bool(a.next) }) }
-    if a.previous != b.previous { player.push(Change { name: "CanGoPrevious", value: .Bool(a.previous) }) }
-    if a.seek != b.seek { player.push(Change { name: "CanSeek", value: .Bool(a.seek) }) }
-    if a.min_rate != b.min_rate { player.push(Change { name: "MinimumRate", value: .Double(a.min_rate) }) }
-    if a.max_rate != b.max_rate { player.push(Change { name: "MaximumRate", value: .Double(a.max_rate) }) }
-    if a.quit != b.quit { root.push(Change { name: "CanQuit", value: .Bool(a.quit) }) }
-    if a.raise != b.raise { root.push(Change { name: "CanRaise", value: .Bool(a.raise) }) }
+    let Changes { player, root } = changes(old, s)
     flush_changes(mut m, PLAYER, move player, until)?
     flush_changes(mut m, ROOT, move root, until)?
     if seeked {

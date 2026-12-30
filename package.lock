@@ -3,10 +3,10 @@ Lock {
     LockedDep {
       name: "bus"
       url: "https://github.com/alex-hjkl/blood-bus.git"
-      version: "0.6.0"
-      ref: "refs/tags/v0.6.0"
-      commit: "0ecc9e2efcd912e133b40a8ba4c4ac603b3b4052"
-      hash: "blake3:cbfc9453c9e8e765b0d08241b50fdb811613f8c366f308238ac92b431229a897"
+      version: "0.7.0"
+      ref: "refs/tags/v0.7.0"
+      commit: "338812b07c0b697a890ab939c7953f8d2eea2005"
+      hash: "blake3:b99854a06be3aca701ba67f6d0839cced0ff00ad5057ed19ebb06c9a44223d17"
       caps: [.Clock, .Env, .Fs, .Net, .Random]
       allow_ffi: true
     }

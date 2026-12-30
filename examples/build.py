@@ -8,7 +8,7 @@ import re
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--bus", type=Path, help="test the unreleased property API from a local blood-bus checkout")
+parser.add_argument("--bus", type=Path, help="build against a local blood-bus checkout")
 parser.add_argument("--release", action="store_true")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
@@ -25,7 +25,6 @@ with tempfile.TemporaryDirectory() as tmp:
         members.append('"bus"')
         shutil.copytree(args.bus / "src", work / "bus/src")
         shutil.copy(args.bus / "package.blood", work / "bus")
-        shutil.copy(root / "tests/properties-next.blood.in", work / "src/linux/properties.blood")
         manifest = re.sub(r'source: \.Git \{[^}]+\}, ', '', manifest)
     (work / "package.blood").write_text(manifest.replace(pin, ""))
     (work / "workspace.blood").write_text('Workspace { members: [' + ', '.join(members) + '], ' + pin.strip() + ' }\n')

@@ -37,3 +37,16 @@ test "MPRIS scheme matching requires a full scheme and accepts mixed case input"
     cfg.id = "invalid name"
     assert (try validate_config(cfg)) is .Err(.InvalidConfig)
 }
+
+test "MPRIS publishes only changed properties and never signals position" {
+    let old = State { track: .Some(Track { id: 8, title: "Test" }) }
+    let s = old.clone()
+    s.position_us = 100
+    let same = changes(old, s)
+    assert same.player.len() == 0 && same.root.len() == 0
+    s.actions.quit = true
+    s.shuffle = true
+    let delta = changes(old, s)
+    assert delta.root.len() == 1 && delta.root[0].name == "CanQuit"
+    assert delta.player.len() == 1 && delta.player[0].name == "Shuffle"
+}

@@ -36,15 +36,38 @@ priv fn loop_name(r: Repeat) -> str {
     match r { .Off => "None", .One => "Track", .All => "Playlist" }
 }
 
+priv struct Changes { player: Vec<bus.Change>, root: Vec<bus.Change> }
+
+// Build the initial property table and subsequent deltas from one list.
+priv fn changes(old: State, s: State, initial: bool = false) -> Changes {
+    let a = s.actions
+    let b = old.actions
+    let player: Vec<bus.Change> = []
+    let root: Vec<bus.Change> = []
+    if initial || s.track != old.track { player.push(bus.Change { name: "Metadata", value: metadata(s) }) }
+    if initial || s.playback != old.playback { player.push(bus.Change { name: "PlaybackStatus", value: .Text(status(s.playback)) }) }
+    if initial || s.rate != old.rate { player.push(bus.Change { name: "Rate", value: .Double(s.rate) }) }
+    if initial || s.shuffle != old.shuffle { player.push(bus.Change { name: "Shuffle", value: .Bool(s.shuffle) }) }
+    if initial || s.repeat != old.repeat { player.push(bus.Change { name: "LoopStatus", value: .Text(loop_name(s.repeat)) }) }
+    if initial || s.volume != old.volume { player.push(bus.Change { name: "Volume", value: .Double(s.volume) }) }
+    if initial || a.play != b.play { player.push(bus.Change { name: "CanPlay", value: .Bool(a.play) }) }
+    if initial || a.pause != b.pause { player.push(bus.Change { name: "CanPause", value: .Bool(a.pause) }) }
+    if initial || a.next != b.next { player.push(bus.Change { name: "CanGoNext", value: .Bool(a.next) }) }
+    if initial || a.previous != b.previous { player.push(bus.Change { name: "CanGoPrevious", value: .Bool(a.previous) }) }
+    if initial || a.seek != b.seek { player.push(bus.Change { name: "CanSeek", value: .Bool(a.seek) }) }
+    if initial || a.min_rate != b.min_rate { player.push(bus.Change { name: "MinimumRate", value: .Double(a.min_rate) }) }
+    if initial || a.max_rate != b.max_rate { player.push(bus.Change { name: "MaximumRate", value: .Double(a.max_rate) }) }
+    if initial || a.quit != b.quit { root.push(bus.Change { name: "CanQuit", value: .Bool(a.quit) }) }
+    if initial || a.raise != b.raise { root.push(bus.Change { name: "CanRaise", value: .Bool(a.raise) }) }
+    Changes { player, root }
+}
+
 priv fn object(cfg: Config, s: State) -> bus.Object fails { bus.Error } {
     let o = bus.Object.new(PATH.clone())?
-    let a = s.actions
     o.command(ROOT.clone(), "Quit")?
     o.command(ROOT.clone(), "Raise")?
     o.property(ROOT.clone(), "Identity", .Text(cfg.identity.clone()), .Read)?
     if cfg.desktop_entry != "" { o.property(ROOT.clone(), "DesktopEntry", .Text(cfg.desktop_entry.clone()), .Read)? }
-    o.property(ROOT.clone(), "CanQuit", .Bool(a.quit), .Read)?
-    o.property(ROOT.clone(), "CanRaise", .Bool(a.raise), .Read)?
     o.property(ROOT.clone(), "HasTrackList", .Bool(false), .Read)?
     o.define(ROOT.clone(), "SupportedUriSchemes", "as", false, strings(cfg.schemes))?
     o.define(ROOT.clone(), "SupportedMimeTypes", "as", false, strings(cfg.mime_types))?
@@ -54,22 +77,23 @@ priv fn object(cfg: Config, s: State) -> bus.Object fails { bus.Error } {
     o.method(bus.Method { interface: PLAYER.clone(), member: "SetPosition", input: "ox" })?
     o.method(bus.Method { interface: PLAYER.clone(), member: "OpenUri", input: "s" })?
     o.signal(bus.Signal { interface: PLAYER.clone(), member: "Seeked", sig: "x" })?
-    o.property(PLAYER.clone(), "PlaybackStatus", .Text(status(s.playback)), .Read)?
-    o.define(PLAYER.clone(), "Metadata", "a{sv}", false, metadata(s))?
     o.property(PLAYER.clone(), "Position", .I64(s.position_us), .Read)?
     o.annotate_member(PLAYER.clone(), .Property("Position"), "org.freedesktop.DBus.Property.EmitsChangedSignal", "false")?
-    o.property(PLAYER.clone(), "Rate", .Double(s.rate), .ReadWrite)?
-    o.property(PLAYER.clone(), "MinimumRate", .Double(a.min_rate), .Read)?
-    o.property(PLAYER.clone(), "MaximumRate", .Double(a.max_rate), .Read)?
-    o.property(PLAYER.clone(), "Volume", .Double(s.volume), .ReadWrite)?
-    o.property(PLAYER.clone(), "Shuffle", .Bool(s.shuffle), .ReadWrite)?
-    o.property(PLAYER.clone(), "LoopStatus", .Text(loop_name(s.repeat)), .ReadWrite)?
     o.property(PLAYER.clone(), "CanControl", .Bool(true), .Read)?
-    o.property(PLAYER.clone(), "CanPlay", .Bool(a.play), .Read)?
-    o.property(PLAYER.clone(), "CanPause", .Bool(a.pause), .Read)?
-    o.property(PLAYER.clone(), "CanSeek", .Bool(a.seek), .Read)?
-    o.property(PLAYER.clone(), "CanGoNext", .Bool(a.next), .Read)?
-    o.property(PLAYER.clone(), "CanGoPrevious", .Bool(a.previous), .Read)?
+    let Changes { root, player } = changes(s, s, true)
+    for change in move root {
+        let bus.Change { name, value } = move change
+        o.property(ROOT.clone(), move name, move value, .Read)?
+    }
+    for change in move player {
+        let bus.Change { name, value } = move change
+        if name == "Metadata" {
+            o.define(PLAYER.clone(), move name, "a{sv}", false, move value)?
+        } else {
+            let writable = name == "Rate" || name == "Volume" || name == "Shuffle" || name == "LoopStatus"
+            o.property(PLAYER.clone(), move name, move value, if writable { .ReadWrite } else { .Read })?
+        }
+    }
     move o
 }
 
@@ -123,6 +147,18 @@ priv fn answer(s: State, m: bus.Message, move cmd: Option<Command>) -> Answer {
     Answer { response: m.failure(DENIED) }
 }
 
+priv fn setter(o: bus.Object, s: State, m: bus.Message) -> Answer {
+    match move o.inspect_set(m) {
+        .Rejected(response) => Answer { response },
+        .Write { name, value, .. } => {
+            let cmd = setting(name, value)
+            if cmd is .Some(_) { return answer(s, m, move cmd) }
+            Answer { response: m.failure(BAD) }
+        },
+        .Other => Answer { response: m.failure(BAD) },
+    }
+}
+
 priv fn route(mut o: bus.Object, cfg: Config, s: State, m: bus.Message, pos: i64) -> Answer fails { bus.Error } {
     if m.path() == PATH && m.interface() == bus.PROPERTIES {
         if m.member() == "Set" { return setter(o, s, m) }
@@ -131,7 +167,7 @@ priv fn route(mut o: bus.Object, cfg: Config, s: State, m: bus.Message, pos: i64
             return Answer { response: bus.Response { reply: m.answer("v", [bus.variant("x", .I64(pos))]) } }
         }
         if m.member() == "GetAll" && m.sig() == "s" && m.body()[0] is .Text(iface) &&
-            (iface == PLAYER || iface == "") { refresh_position(mut o, pos)? }
+            (iface == PLAYER || iface == "") { o.refresh(PLAYER, "Position", .I64(pos))? }
     }
     let routed = o.route(m)?
     if move routed is .Some(response) { return Answer { response } }
