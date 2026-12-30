@@ -108,11 +108,21 @@ static HRESULT repeat(Events *q, MEDIA(IAutoRepeatModeChangeRequestedEventArgs) 
         HRESULT hr = source->lpVtbl->add_##EventName(source, &h->iface, token); \
         name##Release(&h->iface); return hr; \
     }
-DELEGATE(button, SystemMediaTransportControlsButtonPressedEventArgs, Controls, ButtonPressed)
-DELEGATE(position, PlaybackPositionChangeRequestedEventArgs, Extended, PlaybackPositionChangeRequested)
-DELEGATE(rate, PlaybackRateChangeRequestedEventArgs, Extended, PlaybackRateChangeRequested)
-DELEGATE(shuffle, ShuffleEnabledChangeRequestedEventArgs, Extended, ShuffleEnabledChangeRequested)
-DELEGATE(repeat, AutoRepeatModeChangeRequestedEventArgs, Extended, AutoRepeatModeChangeRequested)
+// Keep each subscription and its matching revocation in the same list.
+#define SUBSCRIPTIONS(X) \
+    X(button, SystemMediaTransportControlsButtonPressedEventArgs, Controls, c, ButtonPressed) \
+    X(position, PlaybackPositionChangeRequestedEventArgs, Extended, ext, PlaybackPositionChangeRequested) \
+    X(rate, PlaybackRateChangeRequestedEventArgs, Extended, ext, PlaybackRateChangeRequested) \
+    X(shuffle, ShuffleEnabledChangeRequestedEventArgs, Extended, ext, ShuffleEnabledChangeRequested) \
+    X(repeat, AutoRepeatModeChangeRequestedEventArgs, Extended, ext, AutoRepeatModeChangeRequested)
+
+#define DECLARE(name, args, type, field, event) DELEGATE(name, args, type, event)
+SUBSCRIPTIONS(DECLARE)
+#undef DECLARE
+
+#define SLOT(name, args, type, field, event) name##Slot,
+enum { SUBSCRIPTIONS(SLOT) slotCount };
+#undef SLOT
 
 typedef struct {
     bool initialized, owned, claimed;
@@ -120,7 +130,7 @@ typedef struct {
     Controls *c;
     Extended *ext;
     Events *events;
-    EventRegistrationToken tokens[5];
+    EventRegistrationToken tokens[slotCount];
     unsigned subscribed;
 } Session;
 
@@ -142,11 +152,10 @@ void bmc_destroy(uintptr_t handle) {
     }
     Controls *c = s->c;
     Extended *e = s->ext;
-    if (s->subscribed >= 5) e->lpVtbl->remove_AutoRepeatModeChangeRequested(e, s->tokens[4]);
-    if (s->subscribed >= 4) e->lpVtbl->remove_ShuffleEnabledChangeRequested(e, s->tokens[3]);
-    if (s->subscribed >= 3) e->lpVtbl->remove_PlaybackRateChangeRequested(e, s->tokens[2]);
-    if (s->subscribed >= 2) e->lpVtbl->remove_PlaybackPositionChangeRequested(e, s->tokens[1]);
-    if (s->subscribed >= 1) c->lpVtbl->remove_ButtonPressed(c, s->tokens[0]);
+#define REVOKE(name, args, type, field, event) \
+    if (s->subscribed > name##Slot) s->field->lpVtbl->remove_##event(s->field, s->tokens[name##Slot]);
+    SUBSCRIPTIONS(REVOKE)
+#undef REVOKE
     if (c) {
         c->lpVtbl->put_IsEnabled(c, false);
         MEDIA(ISystemMediaTransportControlsDisplayUpdater) *d = NULL;
@@ -190,16 +199,11 @@ uintptr_t bmc_create(uint64_t window) {
     CHECK(interop->lpVtbl->GetForWindow(interop, s->hwnd,
           &id_ISystemMediaTransportControls, (void **)&s->c));
     CHECK(s->c->lpVtbl->QueryInterface(s->c, &id_ISystemMediaTransportControls2, (void **)&s->ext));
-    CHECK(buttonSubscribe(s->c, q, &s->tokens[0]));
-    s->subscribed++;
-    CHECK(positionSubscribe(s->ext, q, &s->tokens[1]));
-    s->subscribed++;
-    CHECK(rateSubscribe(s->ext, q, &s->tokens[2]));
-    s->subscribed++;
-    CHECK(shuffleSubscribe(s->ext, q, &s->tokens[3]));
-    s->subscribed++;
-    CHECK(repeatSubscribe(s->ext, q, &s->tokens[4]));
-    s->subscribed++;
+#define SUBSCRIBE(name, args, type, field, event) \
+    CHECK(name##Subscribe(s->field, q, &s->tokens[name##Slot])); \
+    ++s->subscribed;
+    SUBSCRIPTIONS(SUBSCRIBE)
+#undef SUBSCRIBE
 done:
     DROP(interop);
     if (FAILED(hr)) { bmc_destroy((uintptr_t)s); return 0; }
