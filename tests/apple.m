@@ -35,10 +35,16 @@ int main() {
             assert(cover && [cover imageWithSize:CGSizeMake(2, 2)]);
             BMCInbox *inbox = ((__bridge BMCSession *)(void *)h)->inbox;
             assert(deliver(inbox, Pause, nil) == MPRemoteCommandHandlerStatusCommandFailed);
+            double value;
+            __block BOOL ran = NO;
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{ ran = YES; });
+            assert(!bmc_next(h, 0, &value));
+            assert(deliver(inbox, Play, nil) == MPRemoteCommandHandlerStatusSuccess);
+            assert(bmc_next(h, 0, &value) == Play);
+            assert(!bmc_next(h, 0, &value) && !ran);
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
                 assert(deliver(inbox, Play, nil) == MPRemoteCommandHandlerStatusSuccess);
             });
-            double value;
             assert(bmc_next(h, 500, &value) == Play);
             s.metadata_changed = 0;
             s.position = 3000000;

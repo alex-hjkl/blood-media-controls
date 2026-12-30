@@ -44,6 +44,7 @@ pub fn main() fails { media.Error, std.sys.IoError } {
         if std.sys.Env.var_non_empty("MEDIA_SMOKE") is .Some(_) {
             s.playback = .Playing
             c.publish(s)?
+            let _ = c.poll()?
             let _ = c.wait(50)?
             return
         }

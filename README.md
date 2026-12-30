@@ -140,7 +140,7 @@ Blood traps skip defers.
 native events. On macOS it runs the default CFRunLoop mode. On Windows it
 dispatches thread messages and preserves WM_QUIT. Either can run other
 application handlers. Inside a UI event loop use `poll()` to drain already
-available work without a nested wait. The native adapters queue up to 64
+available work without a nested wait. On macOS a zero-timeout poll only checks the inbox. The native adapters queue up to 64
 requests. Overflow rejects the newest request and reports `Error.Overflow`
 once before delivering the remaining queue. Switching tracks discards stale
 position, skip, feedback and scan-start requests. Transport commands and scan

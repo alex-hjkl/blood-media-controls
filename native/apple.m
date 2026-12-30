@@ -229,6 +229,10 @@ int bmc_publish(uintptr_t handle, const Snapshot *v,
 
 int bmc_next(uintptr_t handle, uint32_t ms, double *value) {
     BMCSession *s = (__bridge BMCSession *)(void *)handle;
+    // A UI host already services the run loop. Its per-frame poll needs only the inbox.
+    if (!ms) {
+        @synchronized (s->inbox) { return pop(&s->inbox->queue, value); }
+    }
     double end = NSProcessInfo.processInfo.systemUptime + ms / 1000.0;
     for (;;) {
         @autoreleasepool {
