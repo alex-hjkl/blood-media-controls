@@ -23,6 +23,7 @@ priv fn apply(mut s: media.State, cmd: media.Command) -> bool {
         .Next | .Previous => {
             let id = if s.track is .Some(t) && t.id == 1 { 2u64 } else { 1u64 }
             s.track = .Some(track(id))
+            s.actions.previous = id == 2
             s.position_us = 0
         },
         .Seek(x) => shift(mut s, x),
@@ -40,7 +41,7 @@ pub fn main() fails { media.Error, std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, media.Native } {
         let s = media.State {
             track: .Some(track(1)),
-            actions: media.Actions { quit: true, seek: true, next: true, previous: true,
+            actions: media.Actions { quit: true, seek: true, next: true, previous: false,
                 volume: true, shuffle: true, repeat: true, min_rate: 0.5, max_rate: 2.0 }
         }
         let id = std.sys.Env.var_non_empty("MEDIA_ID") ?? "blood_demo"

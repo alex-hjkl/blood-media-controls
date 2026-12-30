@@ -125,18 +125,13 @@ priv fn answer(s: State, m: bus.Message, move cmd: Option<Command>) -> Answer {
 
 priv fn route(mut o: bus.Object, cfg: Config, s: State, m: bus.Message, pos: i64) -> Answer fails { bus.Error } {
     if m.path() == PATH && m.interface() == bus.PROPERTIES {
-        // Never allow Object.handle to apply a remote write to published state.
-        if m.member() == "Set" {
-            if m.sig() == "ssv" && m.body()[0] is .Text(iface) && (iface == PLAYER || iface == "") &&
-                m.body()[1] is .Text(key) && m.body()[2] is .Variant { inner, .. } {
-                let cmd = setting(key, inner.view())
-                if cmd is .Some(_) { return answer(s, m, move cmd) }
-            }
-            return Answer { response: m.failure(BAD) }
+        if m.member() == "Set" { return setter(o, s, m) }
+        if m.member() == "Get" && m.sig() == "ss" && m.body()[1] is .Text("Position") &&
+            m.body()[0] is .Text(iface) && (iface == PLAYER || iface == "") {
+            return Answer { response: bus.Response { reply: m.answer("v", [bus.variant("x", .I64(pos))]) } }
         }
-        if m.member() == "GetAll" || (m.member() == "Get" && m.sig() == "ss" && m.body()[1] is .Text("Position")) {
-            let _ = o.update(PLAYER, "Position", .I64(pos))?
-        }
+        if m.member() == "GetAll" && m.sig() == "s" && m.body()[0] is .Text(iface) &&
+            (iface == PLAYER || iface == "") { refresh_position(mut o, pos)? }
     }
     let routed = o.route(m)?
     if move routed is .Some(response) { return Answer { response } }

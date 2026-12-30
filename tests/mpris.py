@@ -93,6 +93,7 @@ try:
     assert any(c.get("PlaybackStatus") == "Paused" for c in changes)
     assert all("Position" not in c for c in changes)
     assert any(c.get("Rate") == 1.5 for c in changes)
+    assert any("Metadata" in c and c.get("CanGoPrevious") for c in changes)
 
     assert other.Get(player, "Volume", dbus_interface=dbus.PROPERTIES_IFACE) == 1.0
     for target, child in [(other, second), (obj, first)]:
