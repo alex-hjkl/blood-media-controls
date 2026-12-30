@@ -1,25 +1,31 @@
 namespace media
 
-priv fn receive(mut m: Mpris, cfg: Config, s: State, at: u64, ms: u32, mut buffered: bool) -> Option<Command>
+priv fn receive(mut backend: Backend, cfg: Config, s: State, at: u64, ms: u32, mut buffered: bool) -> Option<Command>
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
-    buffered = false
-    let until = bus.timeout_ms(ms.to_u64())
-    for _ in 0..64 {
-        let msg = if ms == 0 {
-            match move m.conn.try_receive()? {
-                .Ready(x) => move x, .Progress => continue, .Pending => return .None,
+    match move backend {
+        .Native(h) => { backend = .Native(h); fail bus.Error.Closed },
+        .Linux(m) => {
+            defer backend = .Linux(move m)
+            buffered = false
+            let until = bus.timeout_ms(ms.to_u64())
+            for _ in 0..64 {
+                let msg = if ms == 0 {
+                    match move m.conn.try_receive()? {
+                        .Ready(x) => move x, .Progress => continue, .Pending => return .None,
+                    }
+                } else {
+                    m.conn.receive(until) catch { bus.Error.Timeout => return .None, _ => ? }
+                }
+                if msg.kind() != bus.Kind.Call { continue }
+                let pos = position(s, std.sys.Clock.now() - at)
+                let Answer { response, command } = route(mut m.obj, cfg, s, msg, pos)?
+                m.conn.respond(msg, move response, bus.timeout_ms(1000))?
+                if command is .Some(_) { return move command }
             }
-        } else {
-            m.conn.receive(until) catch { bus.Error.Timeout => return .None, _ => ? }
-        }
-        if msg.kind() != bus.Kind.Call { continue }
-        let pos = position(s, std.sys.Clock.now() - at)
-        let Answer { response, command } = route(mut m.obj, cfg, s, msg, pos)?
-        m.conn.respond(msg, move response, bus.timeout_ms(1000))?
-        if command is .Some(_) { return move command }
+            buffered = true
+            .None
+        },
     }
-    buffered = true
-    .None
 }
 
 priv fn flush_changes(mut m: Mpris, iface: str, move changes: Vec<bus.Change>, until: u64)
@@ -29,14 +35,20 @@ priv fn flush_changes(mut m: Mpris, iface: str, move changes: Vec<bus.Change>, u
     let _ = m.conn.send(move signal, until)?
 }
 
-priv fn publish_linux(mut m: Mpris, old: State, s: State, seeked: bool)
+priv fn publish_linux(mut backend: Backend, old: State, s: State, seeked: bool)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
-    let until = bus.timeout_ms(1000)
-    let Changes { player, root } = changes(old, s)
-    flush_changes(mut m, PLAYER, move player, until)?
-    flush_changes(mut m, ROOT, move root, until)?
-    if seeked {
-        let signal = m.obj.emit(PLAYER, "Seeked", [.I64(s.position_us)])?
-        let _ = m.conn.send(move signal, until)?
+    match move backend {
+        .Native(h) => { backend = .Native(h); fail bus.Error.Closed },
+        .Linux(m) => {
+            defer backend = .Linux(move m)
+            let until = bus.timeout_ms(1000)
+            let Changes { player, root } = changes(old, s)
+            flush_changes(mut m, PLAYER, move player, until)?
+            flush_changes(mut m, ROOT, move root, until)?
+            if seeked {
+                let signal = m.obj.emit(PLAYER, "Seeked", [.I64(s.position_us)])?
+                let _ = m.conn.send(move signal, until)?
+            }
+        },
     }
 }

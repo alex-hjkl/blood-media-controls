@@ -1,20 +1,29 @@
-namespace media.linux
+namespace media
 
-/// Register the Linux session socket with a caller-owned poller. Returns false on other platforms.
-pub fn register(c: media.Controls, mut poller: std.sys.Poller, token: std.sys.Token) -> bool
-    needs { std.sys.Poll } fails { std.sys.IoError } {
-    if c.linux is .Some(m) {
-        std.sys.Poll.register_fd(mut poller, m.conn.socket(), token, std.sys.Interest.of(.Readable))?
+priv fn watch(c: Controls, mut poller: std.sys.Poller, token: Option<std.sys.Token>) -> bool
+    needs { std.sys.Poll } fails { Error, std.sys.IoError } {
+    if c.owner != std.perf.thread_id() { fail Error.WrongThread }
+    if c.backend is .Linux(m) {
+        if token is .Some(t) {
+            if c.broken { fail Error.Disconnected }
+            std.sys.Poll.register_fd(mut poller, m.conn.socket(), t, std.sys.Interest.of(.Readable))?
+        } else { std.sys.Poll.deregister_fd(mut poller, m.conn.socket())? }
         return true
     }
     false
 }
 
-pub fn deregister(c: media.Controls, mut poller: std.sys.Poller)
-    needs { std.sys.Poll } fails { std.sys.IoError } {
-    if c.linux is .Some(m) { std.sys.Poll.deregister_fd(mut poller, m.conn.socket())? }
+/// Register the Linux session socket with a caller-owned poller. Returns false on other platforms.
+pub fn media.linux.register(c: Controls, mut poller: std.sys.Poller, token: std.sys.Token) -> bool
+    needs { std.sys.Poll } fails { Error, std.sys.IoError } {
+    watch(c, mut poller, .Some(token))?
+}
+
+pub fn media.linux.deregister(c: Controls, mut poller: std.sys.Poller)
+    needs { std.sys.Poll } fails { Error, std.sys.IoError } {
+    let _ = watch(c, mut poller, .None)?
 }
 
 /// A bounded Linux dispatch pass yielded before draining the connection.
 /// Call poll() again before sleeping on a registered poller.
-pub fn needs_dispatch(c: media.Controls) -> bool { c.buffered }
+pub fn media.linux.needs_dispatch(c: Controls) -> bool { c.buffered }

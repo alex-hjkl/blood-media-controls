@@ -2,12 +2,13 @@ namespace media
 
 priv linear struct Mpris { conn: bus.Connection, obj: bus.Object }
 
+priv linear enum Backend { Linux(Mpris), Native(u64) }
+
 pub linear struct Controls {
     priv cfg: Config
     priv state: State
     priv at: u64
-    priv linux: Option<Mpris>
-    priv handle: u64
+    priv backend: Backend
     priv owner: u64 = std.perf.thread_id()
     priv broken: bool = false
     priv buffered: bool = false
@@ -48,22 +49,25 @@ pub fn open(move cfg: Config, s: State = State {}) -> Controls
             std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
             e => fail Error.Bus(move e),
         }
-        return Controls { cfg, state: s.clone(), at, linux: .Some(Mpris { conn, obj }), handle: 0 }
+        return Controls { cfg, state: s.clone(), at, backend: .Linux(Mpris { conn, obj }) }
     }
     let handle = Native.create(cfg.window)
     if handle == 0 { fail Error.Unavailable }
     errdefer Native.destroy(handle)
     native_publish(handle, s)?
-    Controls { cfg, state: s.clone(), at, linux: .None, handle }
+    Controls { cfg, state: s.clone(), at, backend: .Native(handle) }
 }
 
 pub fn Controls.close(move c: Controls) needs { Native, std.sys.Net, std.sys.Poll } {
-    let Controls { linux, handle, .. } = move c
-    if move linux is .Some(m) {
-        let Mpris { conn, .. } = move m
-        bus.Connection.close(move conn)
+    assert c.owner == std.perf.thread_id()
+    let Controls { backend, .. } = move c
+    match move backend {
+        .Linux(m) => {
+            let Mpris { conn, .. } = move m
+            bus.Connection.close(move conn)
+        },
+        .Native(h) => if !(std.os.target() is .Linux) { Native.destroy(h) },
     }
-    if !(std.os.target() is .Linux) { Native.destroy(handle) }
 }
 
 priv fn position(s: State, elapsed_ns: u64) -> i64 {
@@ -82,24 +86,15 @@ pub fn Controls.publish(mut c: Controls, s: State, update: Update = .Normal)
     s.validate()?
     errdefer c.broken = true
     let now = std.sys.Clock.now()
+    let changed = c.state.track != s.track
     if std.os.target() is .Linux {
-        if move c.linux.take() is .Some(m) {
-            defer restore(mut c.linux, move m)
-            publish_linux(mut m, c.state, s, update == .Seeked) catch {
-                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
-                e => fail Error.Bus(move e),
-            }
+        publish_linux(mut c.backend, c.state, s, update == .Seeked) catch {
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+            e => fail Error.Bus(move e),
         }
-    } else { native_publish(c.handle, s, c.state.track != s.track)? }
-    // Do not clone artwork or metadata on position and transport updates.
-    if c.state.track != s.track { c.state.track = s.track.clone() }
-    c.state.actions = s.actions
-    c.state.playback = s.playback
-    c.state.position_us = s.position_us
-    c.state.rate = s.rate
-    c.state.repeat = s.repeat
-    c.state.shuffle = s.shuffle
-    c.state.volume = s.volume
+    } else if c.backend is .Native(h) { native_publish(h, s, changed)? }
+    let track = if changed { s.track.clone() } else { c.state.track.take() }
+    c.state = State { track, ..s }
     c.at = now
 }
 
@@ -122,25 +117,14 @@ pub fn Controls.wait(mut c: Controls, timeout_ms: u32) -> Option<Command>
     ensure_live(c)?
     if std.os.target() is .Linux {
         errdefer c.broken = true
-        if move c.linux.take() is .Some(m) {
-            defer restore(mut c.linux, move m)
-            return receive(mut m, c.cfg, c.state, c.at, timeout_ms, mut c.buffered) catch {
-                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
-                e => fail Error.Bus(move e),
-            }
+        return receive(mut c.backend, c.cfg, c.state, c.at, timeout_ms, mut c.buffered) catch {
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+            e => fail Error.Bus(move e),
         }
-        fail Error.Unavailable
     }
-    native_next(c.handle, c.state, timeout_ms) catch {
+    let .Native(h) = c.backend else { fail Error.Unavailable }
+    native_next(h, c.state, timeout_ms) catch {
         Error.Overflow => fail Error.Overflow,
         e => { c.broken = true; fail e },
-    }
-}
-
-priv fn restore(mut slot: Option<Mpris>, move m: Mpris) needs { std.sys.Net, std.sys.Poll } {
-    let old = std.mem.replace(mut slot, Option<Mpris>.Some(move m))
-    if move old is .Some(previous) {
-        let Mpris { conn, .. } = move previous
-        bus.Connection.close(move conn)
     }
 }
