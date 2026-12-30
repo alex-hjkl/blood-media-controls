@@ -45,7 +45,7 @@ jobs:
       - run: blood --frozen test
       - run: blood --frozen test --release
       - run: python examples/build.py --release
-      - run: clang -Wall -Wextra -Werror tests/windows.c -o build/windows.exe user32.lib runtimeobject.lib windowsapp.lib ole32.lib uuid.lib
+      - run: clang -Wall -Wextra -Werror tests/windows.c -o build/windows.exe -luser32 -lruntimeobject -lwindowsapp -lole32 -luuid
       - run: ./build/windows.exe
       - run: ./build/demo.exe
         env:
