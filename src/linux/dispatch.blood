@@ -35,6 +35,11 @@ priv fn flush_changes(mut m: Mpris, iface: str, move changes: Vec<bus.Change>, u
     let _ = m.conn.send(move signal, until)?
 }
 
+/// Clients extrapolate while Playing, so they overshoot a stall until Seeked corrects them.
+priv fn discontinuous(old: State, s: State, seeked: bool) -> bool {
+    seeked || (old.buffering && old.playback == .Playing && s.playback == .Playing && !s.buffering)
+}
+
 priv fn publish_linux(mut backend: Backend, old: State, s: State, seeked: bool)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bus.Error, std.sys.IoError } {
     match move backend {
@@ -45,7 +50,7 @@ priv fn publish_linux(mut backend: Backend, old: State, s: State, seeked: bool)
             let Changes { player, root } = changes(old, s)
             flush_changes(mut m, PLAYER, move player, until)?
             flush_changes(mut m, ROOT, move root, until)?
-            if seeked {
+            if discontinuous(old, s, seeked) {
                 let signal = m.obj.emit(PLAYER, "Seeked", [.I64(s.position_us)])?
                 let _ = m.conn.send(move signal, until)?
             }

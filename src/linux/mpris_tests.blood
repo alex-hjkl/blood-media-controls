@@ -50,3 +50,12 @@ test "MPRIS publishes only changed properties and never signals position" {
     assert delta.root.len() == 1 && delta.root[0].name == "CanQuit"
     assert delta.player.len() == 1 && delta.player[0].name == "Shuffle"
 }
+
+test "resuming from a stall corrects clients that extrapolated through it" {
+    let stalled = State { track: .Some(Track { id: 1, title: "Test" }), playback: .Playing, buffering: true }
+    let playing = State { buffering: false, ..stalled.clone() }
+    let paused = State { playback: .Paused, ..stalled.clone() }
+    assert discontinuous(stalled, playing, false) && discontinuous(playing, playing, true)
+    assert !discontinuous(playing, playing, false) && !discontinuous(playing, stalled, false)
+    assert !discontinuous(paused, playing, false) && !discontinuous(stalled, paused, false)
+}

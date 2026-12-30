@@ -132,7 +132,8 @@ Blood traps skip defers.
   signatures only. Decode and resize untrusted images before passing them in.
   Embedded artwork stays in memory. MPRIS clients vary in data URI support.
 - Set `State.buffering` while a playing stream stalls. This freezes the timeline
-  without changing toggle intent. Publish a fresh position when resuming.
+  without changing toggle intent. Publish a fresh position when resuming. On Linux
+  the resume also emits MPRIS Seeked, since clients extrapolate through the stall.
 - Put an artwork URI in `Track.artwork_url`. Use a trusted local `file:///`
   URL for portability. The platform notes below cover loader restrictions.
 - Use lowercase URI schemes without a colon in `Config.schemes`. An empty list
