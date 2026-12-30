@@ -1,0 +1,143 @@
+namespace media
+
+priv const PATH: str = "/org/mpris/MediaPlayer2"
+priv const ROOT: str = "org.mpris.MediaPlayer2"
+priv const PLAYER: str = "org.mpris.MediaPlayer2.Player"
+priv const BAD: str = "org.freedesktop.DBus.Error.InvalidArgs"
+priv const DENIED: str = "org.freedesktop.DBus.Error.NotSupported"
+
+priv fn track_path(id: u64) -> str { "/org/mpris/MediaPlayer2/Track/$id" }
+
+priv fn metadata(s: State) -> bus.Value {
+    let v: Vec<bus.Value> = []
+    if s.track is .Some(t) {
+        v.push(bus.property("mpris:trackid", "o", .Path(track_path(t.id))))
+        v.push(bus.property("xesam:title", "s", .Text(t.title.clone())))
+        if t.artist != "" { v.push(bus.property("xesam:artist", "as", .Array([.Text(t.artist.clone())]))) }
+        if t.album != "" { v.push(bus.property("xesam:album", "s", .Text(t.album.clone()))) }
+        if t.url != "" { v.push(bus.property("xesam:url", "s", .Text(t.url.clone()))) }
+        if t.artwork != "" { v.push(bus.property("mpris:artUrl", "s", .Text(t.artwork.clone()))) }
+        if t.duration_us > 0 { v.push(bus.property("mpris:length", "x", .I64(t.duration_us))) }
+    }
+    .Array(move v)
+}
+
+priv fn strings(xs: Vec<str>) -> bus.Value {
+    let v: Vec<bus.Value> = []
+    for x in xs { v.push(.Text(x.clone())) }
+    .Array(move v)
+}
+
+priv fn status(p: Playback) -> str {
+    match p { .Stopped => "Stopped", .Playing => "Playing", .Paused => "Paused" }
+}
+
+priv fn loop_name(r: Repeat) -> str {
+    match r { .Off => "None", .One => "Track", .All => "Playlist" }
+}
+
+priv fn object(cfg: Config, s: State) -> bus.Object fails { bus.Error } {
+    let o = bus.Object.new(PATH.clone())?
+    let a = s.actions
+    o.command(ROOT.clone(), "Quit")?
+    o.command(ROOT.clone(), "Raise")?
+    o.property(ROOT.clone(), "Identity", .Text(cfg.identity.clone()), .Read)?
+    if cfg.desktop_entry != "" { o.property(ROOT.clone(), "DesktopEntry", .Text(cfg.desktop_entry.clone()), .Read)? }
+    o.property(ROOT.clone(), "CanQuit", .Bool(a.quit), .Read)?
+    o.property(ROOT.clone(), "CanRaise", .Bool(a.raise), .Read)?
+    o.property(ROOT.clone(), "HasTrackList", .Bool(false), .Read)?
+    o.define(ROOT.clone(), "SupportedUriSchemes", "as", false, strings(cfg.schemes))?
+    o.define(ROOT.clone(), "SupportedMimeTypes", "as", false, strings(cfg.mime_types))?
+    let commands: Vec<str> = ["Play", "Pause", "PlayPause", "Stop", "Next", "Previous"]
+    for key in commands { o.command(PLAYER.clone(), key.clone())? }
+    o.method(bus.Method { interface: PLAYER.clone(), member: "Seek", input: "x" })?
+    o.method(bus.Method { interface: PLAYER.clone(), member: "SetPosition", input: "ox" })?
+    o.method(bus.Method { interface: PLAYER.clone(), member: "OpenUri", input: "s" })?
+    o.signal(bus.Signal { interface: PLAYER.clone(), member: "Seeked", sig: "x" })?
+    o.property(PLAYER.clone(), "PlaybackStatus", .Text(status(s.playback)), .Read)?
+    o.define(PLAYER.clone(), "Metadata", "a{sv}", false, metadata(s))?
+    o.property(PLAYER.clone(), "Position", .I64(s.position_us), .Read)?
+    o.annotate_member(PLAYER.clone(), .Property("Position"), "org.freedesktop.DBus.Property.EmitsChangedSignal", "false")?
+    o.property(PLAYER.clone(), "Rate", .Double(s.rate), .ReadWrite)?
+    o.property(PLAYER.clone(), "MinimumRate", .Double(a.min_rate), .Read)?
+    o.property(PLAYER.clone(), "MaximumRate", .Double(a.max_rate), .Read)?
+    o.property(PLAYER.clone(), "Volume", .Double(s.volume), .ReadWrite)?
+    o.property(PLAYER.clone(), "Shuffle", .Bool(s.shuffle), .ReadWrite)?
+    o.property(PLAYER.clone(), "LoopStatus", .Text(loop_name(s.repeat)), .ReadWrite)?
+    o.property(PLAYER.clone(), "CanControl", .Bool(true), .Read)?
+    o.property(PLAYER.clone(), "CanPlay", .Bool(a.play), .Read)?
+    o.property(PLAYER.clone(), "CanPause", .Bool(a.pause), .Read)?
+    o.property(PLAYER.clone(), "CanSeek", .Bool(a.seek), .Read)?
+    o.property(PLAYER.clone(), "CanGoNext", .Bool(a.next), .Read)?
+    o.property(PLAYER.clone(), "CanGoPrevious", .Bool(a.previous), .Read)?
+    move o
+}
+
+priv fn setting(key: str, v: bus.Value) -> Option<Command> {
+    if v is .Double(x) && x.is_finite() {
+        if key == "Volume" { return .Some(.Volume(if x < 0.0 { 0.0 } else { x })) }
+        if key == "Rate" { return .Some(if x == 0.0 { Command.Pause } else { Command.Rate(x) }) }
+    }
+    if key == "Shuffle" && v is .Bool(x) { return .Some(.Shuffle(x)) }
+    if key == "LoopStatus" && v is .Text(x) {
+        return match x {
+            "None" => .Some(.Loop(.Off)), "Track" => .Some(.Loop(.One)),
+            "Playlist" => .Some(.Loop(.All)), _ => .None,
+        }
+    }
+    .None
+}
+
+priv fn method(s: State, cfg: Config, key: str, body: [bus.Value]) -> Option<Command> {
+    match key {
+        "Play" => .Some(.Play), "Pause" => .Some(.Pause), "PlayPause" => .Some(.Toggle),
+        "Stop" => .Some(.Stop), "Next" => .Some(.Next), "Previous" => .Some(.Previous),
+        "Quit" => .Some(.Quit), "Raise" => .Some(.Raise),
+        "Seek" => if body[0] is .I64(x) { .Some(.Seek(x)) } else { .None },
+        "SetPosition" => {
+            if s.track is .Some(t) && body[0] is .Path(p) && p == track_path(t.id) &&
+                body[1] is .I64(x) && x >= 0 && (t.duration_us == 0 || x <= t.duration_us) {
+                return .Some(.Position(x))
+            }
+            .None
+        },
+        "OpenUri" => {
+            if body[0] is .Text(uri) {
+                for scheme in cfg.schemes {
+                    if uri.starts_with("$scheme:") { return .Some(.OpenUri(uri.clone())) }
+                }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+priv struct Answer { response: bus.Response, command: Option<Command> = .None }
+
+priv fn answer(s: State, m: bus.Message, move cmd: Option<Command>) -> Answer {
+    if cmd is .Some(c) && allowed(s, c) { return Answer { response: m.success(), command: move cmd } }
+    Answer { response: m.failure(DENIED) }
+}
+
+priv fn route(mut o: bus.Object, cfg: Config, s: State, m: bus.Message, pos: i64) -> Answer fails { bus.Error } {
+    if m.path() == PATH && m.interface() == bus.PROPERTIES {
+        // Never allow Object.handle to apply a remote write to published state.
+        if m.member() == "Set" {
+            if m.sig() == "ssv" && m.body()[0] is .Text(iface) && (iface == PLAYER || iface == "") &&
+                m.body()[1] is .Text(key) && m.body()[2] is .Variant { inner, .. } {
+                let cmd = setting(key, inner.view())
+                if cmd is .Some(_) { return answer(s, m, move cmd) }
+            }
+            return Answer { response: m.failure(BAD) }
+        }
+        if m.member() == "GetAll" || (m.member() == "Get" && m.sig() == "ss" && m.body()[1] is .Text("Position")) {
+            let _ = o.update(PLAYER, "Position", .I64(pos))?
+        }
+    }
+    let routed = o.route(m)?
+    if move routed is .Some(response) { return Answer { response } }
+    let cmd = method(s, cfg, m.member(), m.body())
+    if cmd is .None && m.member() == "SetPosition" { return Answer { response: m.success() } }
+    answer(s, m, move cmd)
+}

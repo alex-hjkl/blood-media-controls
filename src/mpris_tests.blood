@@ -1,0 +1,25 @@
+namespace media
+
+test "MPRIS schema works even without a track" {
+    let o = object(Config { id: "demo", identity: "Demo" }, State {})?
+    assert o.read(PLAYER, "Metadata")? is .Array(xs) && xs.len() == 0
+    assert o.read(PLAYER, "CanSeek")? is .Bool(false)
+    assert o.xml()?.len() > 0
+}
+
+test "stale and out of bounds position changes are ignored" {
+    let cfg = Config { id: "player", identity: "Player", schemes: ["https"] }
+    let s = State { track: .Some(Track { id: 2, title: "", duration_us: 100 }) }
+    assert method(s, cfg, "SetPosition", [.Path(track_path(1)), .I64(5)]) is .None
+    assert method(s, cfg, "SetPosition", [.Path(track_path(2)), .I64(101)]) is .None
+    assert method(s, cfg, "SetPosition", [.Path(track_path(2)), .I64(5)]) is .Some(.Position(5))
+    assert method(s, cfg, "OpenUri", [.Text("https://example.org")]) is .Some(.OpenUri(_))
+    assert method(s, cfg, "OpenUri", [.Text("file:///tmp/x")]) is .None
+}
+
+test "MPRIS writes become requests" {
+    assert setting("Volume", .Double(-1.0)) == .Some(.Volume(0.0))
+    assert setting("Rate", .Double(0.0)) is .Some(.Pause)
+    assert setting("LoopStatus", .Text("Track")) is .Some(.Loop(.One))
+    assert setting("Shuffle", .Double(1.0)) is .None
+}

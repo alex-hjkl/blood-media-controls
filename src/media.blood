@@ -71,7 +71,7 @@ pub struct State {
     actions: Actions = Actions {}
 }
 
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Error { InvalidState, InvalidConfig, Unavailable, Overflow, Native(i32) }
 
 // Keep microseconds exactly representable in a double and safe in WinRT ticks.
